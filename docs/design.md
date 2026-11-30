@@ -1,0 +1,90 @@
+# Design
+
+## Goal
+
+Train an AlphaZero-style Connect Four player by self-play on a 4-core laptop CPU with no GPU. Measure it against perfect play rather than against other bots. Connect Four is solved (Allis 1988), so an exact solver can grade every move the agent makes.
+
+What comes out:
+
+- a self-play agent with tree search
+- a small set of measured studies in `REPORT.md`
+- a browser page where people can play against it
+
+The network is PyTorch. Self-play, the tree search, the solver and all the measurement are written here.
+
+## Layout
+
+| Module | What |
+|---|---|
+| `c4zero.game` | Bitboard position, using Pascal Pons' layout: two integers with 7 bits per column. Play, legal moves, win check by shifts, draw, key, mirror (for augmentation), move strings like `"4453"`, and the 2×6×7 input planes. |
+| `c4zero.solver` | Exact negamax solver in C++: alpha-beta, center-first move order, transposition table, null-window iterative search. Built as a shared library with g++ and loaded with ctypes. `solve(pos)` returns the score; `move_scores(pos)` returns the score of each legal move. |
+| `c4zero.mcts` | PUCT search (Rosin 2011; Silver et al. 2017) with network priors, Dirichlet noise at the root, a temperature schedule and sign-flipping backup. Leaf evaluation is batched across many games at once. A random-rollout evaluator serves as the pure-MCTS baseline. |
+| `c4zero.net` | Small ResNet. Input: 2 planes 6×7 (side to move, opponent). Output: policy over 7 moves and a tanh value. Width and depth are set by timing; the target is a batch of 256 in about 10 ms. |
+| `c4zero.selfplay`, `c4zero.train` | Generation loop: self-play, mirror augmentation, a replay buffer of recent generations, training, a checkpoint, then a benchmark evaluation. Resumable. Metrics go to `results/` and checkpoints to `models/`, both ignored by git. |
+| `c4zero.bench` | The benchmark and its metrics. |
+| `experiments/` | One module per study, `python -m experiments.<name>`, with `--replot`. Each regenerates its table in `REPORT.md` and its figure in `docs/figures/`. |
+| `web/` | Play-in-browser demo: plain JavaScript game, search and network forward pass with exported weights. No build step. Served by GitHub Pages. |
+
+## Conventions
+
+- Columns are 0–6 in code. Move strings use 1–7, as in Pons' test files.
+- Scores follow Pons' convention, from the side to move's point of view.
+  - A positive score means a win: 22 minus the number of stones the side to move has once it plays its winning stone. A quicker win scores higher.
+  - 0 means a draw.
+  - A negative score means a loss, scored the same way from the opponent's side.
+  - Positions that aren't finished score between −18 and +18.
+
+## How the agent is graded
+
+**Benchmark.**
+- Positions are sampled from varied play (random, and a heuristic with some randomness) in four ply bands: 4–9, 10–19, 20–29 and 30+.
+- Each position is labelled with the exact score of every legal move.
+- Positions that are mirror images of each other are kept once.
+- The labels are small text, committed as `bench/positions.tsv`.
+- The target is about 1,000 positions per band. A band shrinks to what the solver can label in about 3 hours, and the 4–9 band is dropped if even a small sample doesn't fit. Solving time is measured first.
+
+**Metrics.**
+1. **Move accuracy, per band.** Value accuracy counts the chosen move as right if it keeps the best outcome class (win, draw or loss). Exact accuracy counts it right only if its score is the maximum. Both are reported for the raw policy and for search.
+2. **Conversion.** From benchmark positions the side to move theoretically wins, the agent plays to the end against the perfect solver. Conversion is the share it actually wins. The same is measured for draws held from drawn positions. This avoids having to solve the opening.
+3. **Value calibration.** The predicted value against the true outcome.
+
+**Baselines.** These are measured on the same benchmark:
+- random play
+- a one-ply heuristic that takes a win, blocks an immediate loss and otherwise plays the most central move
+- pure-rollout MCTS at 1,000 simulations
+
+## Milestones
+
+**v0.1 Foundations**
+- The game, with a Hypothesis test against a naive board.
+- The solver, checked against Pons' published test sets and a slow Python negamax.
+- The labelled benchmark.
+- Batched MCTS, with stub-evaluator tests.
+- The three baselines.
+
+**v0.2 Self-play**
+- The network, with tests for shapes, mirror equivariance and overfitting a tiny batch.
+- The self-play loop. It gets profiled before anything is optimized, to choose between one batched process and worker processes.
+- The main run, which is Study 1: move accuracy, conversion and calibration against games played and wall-clock time, with the baselines as reference lines.
+
+**v0.3 Studies**
+- **Study 2, search vs network.** The raw policy against search at 0, 25, 100, 400 and 1,600 simulations, on early, middle and final checkpoints.
+- **Study 3, Gumbel AlphaZero at small budgets** (Danihelka et al. 2022), against PUCT at 2, 4, 8 and 16 simulations.
+- **Study 4, value-head errors.** Where the value head is confidently wrong, broken down by ply and by threat pattern.
+
+**v0.4 Demo**
+- Browser play showing move probabilities and value.
+- CI parity checks:
+  - The JavaScript network matches torch within 1e-4.
+  - JavaScript search matches Python visit counts given the same seed and a stub network.
+
+**v1.0**
+- A report section per study, each with its question, setup, result and limits.
+- A README table of the papers behind the work.
+- Releases.
+
+## Compute
+
+- The machine has 4 cores and limited free memory, so free memory is checked before each long run.
+- Long runs save a checkpoint every generation and can resume.
+- At most 3 jobs run at once.
