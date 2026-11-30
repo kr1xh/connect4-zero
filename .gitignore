@@ -1,0 +1,23 @@
+# Datasets, checkpoints, run outputs and build products never go in git
+data/
+models/
+results/
+build/
+*.npy
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.dll
+*.so
+*.dylib
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+*.egg-info/
