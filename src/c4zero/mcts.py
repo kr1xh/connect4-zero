@@ -118,5 +118,5 @@ def select_move(visits: np.ndarray, temperature: float, rng: np.random.Generator
     if temperature == 0:
         top = visits.max()
         return next(c for c in CENTER_ORDER if visits[c] == top)
-    weights = visits ** (1 / temperature)
+    weights = (visits / visits.max()) ** (1 / temperature)   # scaled first so a low temperature cannot overflow
     return int(rng.choice(WIDTH, p=weights / weights.sum()))

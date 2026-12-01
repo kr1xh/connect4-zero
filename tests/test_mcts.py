@@ -124,6 +124,12 @@ def test_select_move_samples_in_proportion():
     assert 0.7 < picks.count(2) / len(picks) < 0.8
 
 
+def test_select_move_low_temperature_does_not_overflow():
+    rng = np.random.default_rng(2)
+    visits = np.array([0, 0, 1000, 999, 1, 0, 0])
+    assert {mcts.select_move(visits, 0.001, rng) for _ in range(50)} == {2}
+
+
 def test_dirichlet_changes_only_with_alpha():
     roots = [Position.from_moves("44")]
     plain = [mcts.run_mcts(roots, mcts.uniform_evaluator, 60, rng=np.random.default_rng(s)) for s in (0, 1)]
