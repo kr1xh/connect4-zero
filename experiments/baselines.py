@@ -35,7 +35,7 @@ def table(results: list[dict]) -> str:
     for r in results:
         acc, conv = r["accuracy"], r["conversion"] or {}
         cells = [f"{_pct(acc[b]['value'])} / {_pct(acc[b]['exact'])}" if b in acc else "–" for b in bands]
-        cells += [_pct(conv.get("win_kept")), _pct(conv.get("draw_kept")), f"{r['seconds'] / 60:.0f}"]
+        cells += [_pct(conv.get("win_kept")), _pct(conv.get("draw_kept")), f"{r['seconds'] / 60:.1f}"]
         lines.append(f"| {AGENTS[r['agent']]} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
