@@ -26,3 +26,4 @@ c4zero = ["solver/*.cpp"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]  # the studies in experiments/ import from the repo root
+markers = ["slow: solver checks that take tens of seconds; CI runs them"]

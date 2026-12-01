@@ -13,8 +13,14 @@ The network is PyTorch. Self-play, the tree search, the solver and the measureme
 ```bash
 uv venv --python 3.12 .venv
 uv pip install -e ".[dev]"
+python -m c4zero.build_solver          # compiles the solver with g++ (MinGW-w64 on Windows)
+python scripts/get_pons_sets.py        # optional: the solver test sets, into data/pons/
 python -m pytest -q
 ```
+
+## Credits
+
+The solver follows the method in Pascal Pons' series [Solving Connect 4: how to build a perfect AI](http://blog.gamesolver.org/), and is tested against his published test sets. The code here is a separate implementation.
 
 ## License
 
