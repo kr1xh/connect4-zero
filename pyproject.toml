@@ -1,6 +1,6 @@
 [project]
 name = "c4zero"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "AlphaZero-style Connect Four on a laptop CPU, graded move by move against a perfect solver"
 readme = "README.md"
 requires-python = ">=3.11"
