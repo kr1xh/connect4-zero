@@ -126,7 +126,7 @@ def test_select_move_samples_in_proportion():
 
 def test_select_move_low_temperature_does_not_overflow():
     rng = np.random.default_rng(2)
-    visits = np.array([0, 0, 1000, 999, 1, 0, 0])
+    visits = np.array([0, 0, 1000, 900, 1, 0, 0])    # 1000 ** 1000 overflows; (0.9) ** 1000 is about 1e-46
     assert {mcts.select_move(visits, 0.001, rng) for _ in range(50)} == {2}
 
 
