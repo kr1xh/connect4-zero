@@ -79,12 +79,14 @@ def plot(results: list[dict], path: Path) -> None:
     left.set_xticks(range(len(BAND_NAMES)), [f"ply {b}" for b in BAND_NAMES.values()])
     left.set_title("Move keeps the best outcome (value accuracy)", color=INK, fontsize=11, loc="left")
     left.set_ylabel("% of benchmark positions", color=INK_2, fontsize=9)
-    left.legend(frameon=False, fontsize=9, labelcolor=INK, loc="lower right")
+    handles, labels = left.get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=9, labelcolor=INK, ncol=len(results),
+               loc="upper left", bbox_to_anchor=(0.05, 1.0))
     right.set_xticks([0, 1], ["won positions\nwon", "drawn positions\nnot lost"])
     right.set_title("Against the perfect solver", color=INK, fontsize=11, loc="left")
     right.set_ylabel("% of positions played out", color=INK_2, fontsize=9)
 
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
