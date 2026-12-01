@@ -18,6 +18,14 @@ python scripts/get_pons_sets.py        # optional: the solver test sets, into da
 python -m pytest -q
 ```
 
+## Benchmark
+
+`bench/positions.tsv` holds 3,500 positions, one per mirror pair, with the solver's score for every legal move: 1,000 each at plies 10–19, 20–29 and 30+, and 500 at plies 4–9, where solving is slowest. Each row is `moves`, `ply`, the seven scores (`x` for a full column) and the flags `win` (the side to move can win at once) and `block` (the opponent threatens to). The file resumes, so it can be extended:
+
+```bash
+python -m c4zero.bench label --band 4-9 --n 1000 --workers 3
+```
+
 ## Credits
 
 The solver follows the method in Pascal Pons' series [Solving Connect 4: how to build a perfect AI](http://blog.gamesolver.org/), and is tested against his published test sets. The code here is a separate implementation.

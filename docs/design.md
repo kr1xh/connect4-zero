@@ -42,6 +42,8 @@ The network is PyTorch. Self-play, the tree search, the solver and all the measu
 - Positions that are mirror images of each other are kept once.
 - The labels are small text, committed as `bench/positions.tsv`.
 - The target is about 1,000 positions per band. A band shrinks to what the solver can label in about 3 hours, and the 4–9 band is dropped if even a small sample doesn't fit. Solving time is measured first.
+- Only positions where at least two legal moves score differently are kept; a position where every move scores the same tests nothing.
+- **Measured outcome.** Labelling 20 positions per band on 3 workers took 2.3 s (30+), 1.4 s (20–29), 4.4 s (10–19) and 379 s (4–9). Projected to 1,000 rows, that is under 4 minutes for each of the three later bands and about 5.3 hours for 4–9. So 30+, 20–29 and 10–19 get 1,000 positions each, and 4–9 gets 500 (about 2.6 hours). The 4–9 numbers are reported with that smaller sample.
 
 **Metrics.**
 1. **Move accuracy, per band.** Value accuracy counts the chosen move as right if it keeps the best outcome class (win, draw or loss). Exact accuracy counts it right only if its score is the maximum. Both are reported for the raw policy and for search.
