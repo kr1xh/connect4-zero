@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import functools
 import itertools
+import json
 import random
 import time
 from collections.abc import Callable, Iterator
@@ -16,15 +17,21 @@ from dataclasses import dataclass
 from multiprocessing import Pool
 from pathlib import Path
 
+import numpy as np
+
 from c4zero.game import CENTER_ORDER, WIDTH, Position
+from c4zero.mcts import Evaluator, RolloutEvaluator, run_mcts, select_move
 
 BANDS = {"4-9": (4, 9), "10-19": (10, 19), "20-29": (20, 29), "30+": (30, 41)}
+# Conversion games skip the 4-9 band: one perfect-solver move there averages about 19 s.
+CONVERSION_MIN_PLY = 10
 DEFAULT_PATH = "bench/positions.tsv"
 HEADER = "moves\tply\tscores\tflags"
 # Sampling games cycle through uniform random play and the heuristic with 30% and 10% random moves.
 EPSILONS = (1.0, 0.3, 0.1)
 
 Scorer = Callable[[Position], list[int | None]]
+Agent = Callable[[Position], int]
 
 
 @dataclass(frozen=True)
@@ -199,6 +206,124 @@ def label_band(path: str | Path, band: str, n: int, seed: int = 0, workers: int 
     return added
 
 
+def random_agent(seed: int) -> Agent:
+    rng = random.Random(seed)
+    return lambda pos: rng.choice(pos.legal_moves())
+
+
+def mcts_agent(evaluator: Evaluator, n_sims: int, seed: int) -> Agent:
+    """Plays the most visited column after n_sims simulations, ties to the centre."""
+    rng = np.random.default_rng(seed)
+
+    def agent(pos: Position) -> int:
+        visits = run_mcts([pos], evaluator, n_sims, rng=rng)
+        return select_move(visits[0], 0, rng)
+
+    return agent
+
+
+def _outcome(score: int) -> int:
+    """Win 1, draw 0, loss -1."""
+    return (score > 0) - (score < 0)
+
+
+def _best(row: Row) -> int:
+    return max(s for s in row.scores if s is not None)
+
+
+def accuracy(agent: Agent, rows: list[Row]) -> dict[str, dict[str, float | int]]:
+    """Per band: the share of moves that keep the best outcome (value) and that keep the best score (exact)."""
+    hits: dict[str, list[tuple[bool, bool]]] = {}
+    for row in rows:
+        col = agent(Position.from_moves(row.moves))
+        score = row.scores[col] if 0 <= col < WIDTH else None
+        if score is None:
+            raise ValueError(f"agent chose illegal column {col} in {row.moves}")
+        best = _best(row)
+        hits.setdefault(band_of(row.ply), []).append((_outcome(score) == _outcome(best), score == best))
+    return {
+        band: {"value": sum(v for v, _ in h) / len(h), "exact": sum(e for _, e in h) / len(h), "n": len(h)}
+        for band in BANDS
+        if (h := hits.get(band))
+    }
+
+
+def _solver_move(pos: Position) -> int:
+    from c4zero import solver
+
+    best = solver.best_moves(pos)
+    return next(c for c in CENTER_ORDER if c in best)
+
+
+def _play_out(agent: Agent, pos: Position) -> int:
+    """Final result for the side to move in pos, playing as the agent against the perfect solver."""
+    sign = 1
+    while True:
+        col = agent(pos) if sign == 1 else _solver_move(pos)
+        if not pos.can_play(col):
+            raise ValueError(f"agent chose illegal column {col}")
+        if pos.is_winning_move(col):
+            return sign
+        pos = pos.play(col)
+        if pos.is_draw():
+            return 0
+        sign = -sign
+
+
+def conversion(agent: Agent, rows: list[Row], max_positions: int, seed: int) -> dict[str, float | int | None]:
+    """Share of won positions the agent wins, and of drawn positions it at least draws, against the solver."""
+    rng = random.Random(seed)
+    wins = [r for r in rows if _best(r) > 0]
+    draws = [r for r in rows if _best(r) == 0]
+    wins = rng.sample(wins, min(max_positions, len(wins)))
+    draws = rng.sample(draws, min(max_positions, len(draws)))
+    won = [_play_out(agent, Position.from_moves(r.moves)) == 1 for r in wins]
+    held = [_play_out(agent, Position.from_moves(r.moves)) >= 0 for r in draws]
+    return {
+        "win_kept": sum(won) / len(won) if won else None,
+        "draw_kept": sum(held) / len(held) if held else None,
+        "n_win": len(won),
+        "n_draw": len(held),
+    }
+
+
+def _first_per_band(rows: list[Row], limit: int | None) -> list[Row]:
+    if limit is None:
+        return rows
+    taken: dict[str, int] = {}
+    kept = []
+    for row in rows:
+        band = band_of(row.ply)
+        if taken.get(band, 0) < limit:
+            taken[band] = taken.get(band, 0) + 1
+            kept.append(row)
+    return kept
+
+
+def _make_agent(name: str, sims: int, seed: int) -> Agent:
+    if name == "random":
+        return random_agent(seed)
+    if name == "heuristic":
+        return heuristic_agent
+    return mcts_agent(RolloutEvaluator(seed), sims, seed)
+
+
+def evaluate(name: str, bench_path: str | Path, out: str | Path, sims: int = 1000, limit: int | None = None,
+             n_conversion: int = 200, seed: int = 0) -> dict:
+    """Accuracy on the first `limit` rows of each band; conversion on a sample of all rows, the same for every agent."""
+    rows = load_bench(bench_path)
+    start = time.perf_counter()
+    result: dict = {"agent": name, "sims": sims if name == "rollout" else None, "limit": limit, "seed": seed}
+    result["accuracy"] = accuracy(_make_agent(name, sims, seed), _first_per_band(rows, limit))
+    late = [r for r in rows if r.ply >= CONVERSION_MIN_PLY]
+    result["conversion"] = conversion(_make_agent(name, sims, seed), late, n_conversion, seed) if n_conversion else None
+    result["seconds"] = round(time.perf_counter() - start, 1)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m c4zero.bench")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -208,9 +333,21 @@ def main(argv: list[str] | None = None) -> None:
     lab.add_argument("--workers", type=int, default=3)
     lab.add_argument("--seed", type=int, default=0)
     lab.add_argument("--out", default=DEFAULT_PATH)
+    ev = sub.add_parser("eval", help="score an agent on the benchmark")
+    ev.add_argument("--agent", choices=["random", "heuristic", "rollout"], required=True)
+    ev.add_argument("--sims", type=int, default=1000)
+    ev.add_argument("--limit", type=int, help="first N rows of each band")
+    ev.add_argument("--conversion", type=int, default=200, help="won and drawn positions to play out; 0 skips")
+    ev.add_argument("--seed", type=int, default=0)
+    ev.add_argument("--bench", default=DEFAULT_PATH)
+    ev.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    added = label_band(args.out, args.band, args.n, args.seed, args.workers)
-    print(f"{args.band}: added {added} rows to {args.out}")
+    if args.command == "label":
+        added = label_band(args.out, args.band, args.n, args.seed, args.workers)
+        print(f"{args.band}: added {added} rows to {args.out}")
+        return
+    result = evaluate(args.agent, args.bench, args.out, args.sims, args.limit, args.conversion, args.seed)
+    print(json.dumps(result["accuracy"]), json.dumps(result["conversion"]), f"{result['seconds']} s")
 
 
 if __name__ == "__main__":
