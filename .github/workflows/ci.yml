@@ -13,8 +13,8 @@ jobs:
           python-version: "3.12"
       - name: No datasets, checkpoints, libraries or oversized files tracked
         run: python scripts/check_data_guard.py --all
-      - name: Install
-        run: pip install -e ".[dev]"
+      - name: Install (CPU-only torch)
+        run: pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Build the solver
         run: python -m c4zero.build_solver
       - name: Download the solver test sets the tests sample

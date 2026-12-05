@@ -55,6 +55,24 @@ The network is PyTorch. Self-play, the tree search, the solver and all the measu
 - a one-ply heuristic that takes a win, blocks an immediate loss and otherwise plays the most central move
 - pure-rollout MCTS at 1,000 simulations
 
+## Network size
+
+`scripts/time_net.py` times a batch of 256 on the 4-core laptop (Ryzen 7 3700U, 4 threads). Evaluation is the forward pass under `no_grad`, as search calls it; the mirror column averages the net over the board and its mirror image; training is forward, backward and one Adam step.
+
+| Filters × blocks | Parameters | Eval ms | Eval ms, mirror-averaged | Train step ms |
+|---|---|---|---|---|
+| 16 × 2 | 13,130 | 8.0 | 12.3 | 46 |
+| 16 × 4 | 22,474 | 11.1 | 22.3 | 85 |
+| **24 × 2** | **24,898** | **11.2** | **20.7** | **79** |
+| 24 × 3 | 35,362 | 15.6 | 30.3 | 107 |
+| 32 × 1 | 22,714 | 9.2 | 20.0 | 69 |
+| 32 × 2 | 41,274 | 16.3 | 31.1 | 115 |
+| 32 × 3 | 59,834 | 22.5 | 46.8 | 157 |
+| 48 × 2 | 87,850 | 32.7 | 71.0 | 232 |
+| 64 × 3 | 226,842 | 82.5 | 160.7 | 604 |
+
+The default is 24 × 2: it meets the target of about 10 ms, and its five 3×3 convolutions let every cell see the whole 7-column board. At the same cost, 16 × 4 has more depth but less width. Mirror averaging gives exactly mirror-equivariant outputs, a plain convolution cannot, and kernels tied to be mirror-symmetric would stop it telling the two diagonals apart. It doubles the cost, so it is off by default and self-play uses mirrored copies of its positions instead. A larger net is a question for the main run.
+
 ## Milestones
 
 **v0.1 Foundations**
