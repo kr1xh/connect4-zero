@@ -12,7 +12,7 @@ The network is PyTorch. Self-play, the tree search, the solver and the measureme
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install -e ".[dev]"
+uv pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu   # CPU-only torch
 python -m c4zero.build_solver          # compiles the solver with g++ (MinGW-w64 on Windows)
 python scripts/get_pons_sets.py        # optional: the solver test sets, into data/pons/
 python -m pytest -q
