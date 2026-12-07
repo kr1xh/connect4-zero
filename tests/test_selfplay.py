@@ -1,0 +1,120 @@
+import random
+
+import numpy as np
+
+from c4zero import mcts, selfplay
+from c4zero.game import WIDTH, Position
+
+# A full board with no four in a row; the last move (column 6) draws the game.
+DRAWN_GAME = "111111222222533333344444455555666667777776"
+LONG_GAME_ARGS = dict(n_sims=7, dirichlet_alpha=None)
+
+
+def play(starts=None, n_games=1, n_sims=40, seed=0, evaluator=mcts.uniform_evaluator, **kwargs):
+    return selfplay.play_games(evaluator, n_games, n_sims, np.random.default_rng(seed), starts=starts, **kwargs)
+
+
+def random_positions(n: int, seed: int = 0) -> list[Position]:
+    rng, out = random.Random(seed), []
+    while len(out) < n:
+        pos = Position()
+        for _ in range(rng.randint(0, 30)):
+            pos = pos.play(rng.choice(pos.legal_moves()))
+            if pos.is_terminal():
+                break
+        if not pos.is_terminal():
+            out.append(pos)
+    return out
+
+
+def test_a_one_move_win_is_worth_plus_one_to_the_mover():
+    data = play(starts=["121212"], n_sims=50, temperature_plies=0)
+    assert data.moves == ["1212121"] and data.value.tolist() == [1.0]
+
+
+def test_a_forced_loss_is_minus_one_for_the_loser_and_plus_one_for_the_winner():
+    # after 44556 the second player faces two open threats and cannot stop both
+    data = play(starts=["44556"], n_sims=100, temperature_plies=0)
+    assert len(data.moves[0]) == 7 and data.value.tolist() == [-1.0, 1.0]
+
+
+def test_a_drawn_game_is_worth_zero_to_everyone():
+    data = play(starts=[DRAWN_GAME[:-1]], temperature_plies=0)
+    assert data.moves == [DRAWN_GAME] and data.value.tolist() == [0.0]
+
+
+def test_policy_targets_are_visit_shares_that_sum_to_one_and_skip_full_columns():
+    data = play(starts=["1111112"], n_sims=30, dirichlet_alpha=None)
+    assert data.policy.shape[1] == WIDTH
+    np.testing.assert_allclose(data.policy.sum(axis=1), 1.0, rtol=1e-6)
+    assert (data.policy[:, 0] == 0).all()
+
+
+def test_root_noise_changes_the_policy_target_and_only_when_asked():
+    plain = play(n_sims=70, dirichlet_alpha=None).policy[0]
+    noisy = play(n_sims=70, dirichlet_alpha=1.0).policy[0]
+    np.testing.assert_allclose(plain, 1 / WIDTH)
+    assert not np.allclose(noisy, 1 / WIDTH)
+
+
+def test_samples_are_the_positions_the_game_passed_through_in_play_order():
+    data = play(n_games=2, **LONG_GAME_ARGS)
+    first = data.moves[0]
+    assert data.planes.dtype == np.float32 and data.planes.shape[1:] == (2, 6, 7)
+    for k in (0, 1, len(first) - 1):
+        np.testing.assert_array_equal(data.planes[k], Position.from_moves(first[:k]).to_planes())
+    assert len(data.planes) == len(data.policy) == len(data.value) == sum(len(m) for m in data.moves)
+
+
+def test_every_game_ends_in_a_win_or_a_full_board():
+    data = play(n_games=6, **LONG_GAME_ARGS)
+    for moves in data.moves:
+        end = Position.from_moves(moves)
+        assert end.last_player_won() or end.is_draw()
+
+
+def test_mirror_matches_the_games_mirror_and_reverses_the_policy():
+    positions = random_positions(6, seed=1)
+    planes = np.stack([p.to_planes() for p in positions])
+    policy = np.random.default_rng(0).random((6, WIDTH)).astype(np.float32)
+    m_planes, m_policy = selfplay.mirror(planes, policy)
+    np.testing.assert_array_equal(m_planes, np.stack([p.mirror().to_planes() for p in positions]))
+    np.testing.assert_array_equal(m_policy, policy[:, ::-1])
+    back = selfplay.mirror(m_planes, m_policy)
+    np.testing.assert_array_equal(back[0], planes)
+    np.testing.assert_array_equal(back[1], policy)
+
+
+def test_one_search_per_move_step_over_the_unfinished_games_only(monkeypatch):
+    roots_per_call = []
+
+    def spy(roots, *args, **kwargs):
+        assert not any(r.is_terminal() for r in roots)
+        roots_per_call.append(len(roots))
+        return mcts.run_mcts(roots, *args, **kwargs)
+
+    monkeypatch.setattr(selfplay, "run_mcts", spy)
+    play(starts=["121212", "121212", ""], n_sims=10, dirichlet_alpha=None)
+    assert roots_per_call[:3] == [3, 1, 1]  # the two one-move games are gone after the first step
+
+
+def test_leaf_batches_never_exceed_the_number_of_games():
+    sizes = []
+
+    def spy(positions):
+        sizes.append(len(positions))
+        return mcts.uniform_evaluator(positions)
+
+    play(n_games=5, n_sims=8, evaluator=spy, dirichlet_alpha=None)
+    assert sizes[0] == 5 and max(sizes) == 5
+
+
+def test_moves_are_sampled_below_the_temperature_cutoff_and_most_visited_above_it():
+    def moves(cutoff):
+        return play(n_games=60, temperature_plies=cutoff, **LONG_GAME_ARGS).moves
+
+    firsts = {m[0] for m in moves(1)}
+    assert len(firsts) >= 4                                   # ply 0 is sampled
+    assert {m[1] for m in moves(1)} == {"4"}                  # ply 1 is the centre-first most-visited move
+    assert len({m[1] for m in moves(2)}) >= 4                 # a cutoff of 2 samples ply 1 as well
+    assert {m[0] for m in moves(0)} == {"4"}
