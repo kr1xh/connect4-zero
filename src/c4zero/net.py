@@ -40,6 +40,7 @@ class PolicyValueNet(nn.Module):
     def __init__(self, filters: int = FILTERS, blocks: int = BLOCKS, symmetric: bool = False) -> None:
         super().__init__()
         self.symmetric = symmetric
+        self.config = {"filters": filters, "blocks": blocks, "symmetric": symmetric}  # to rebuild it elsewhere
         self.stem = nn.Sequential(nn.Conv2d(2, filters, 3, padding=1, bias=False),
                                   nn.BatchNorm2d(filters), nn.ReLU())
         self.tower = nn.Sequential(*[_ResidualBlock(filters) for _ in range(blocks)])

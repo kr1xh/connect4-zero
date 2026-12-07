@@ -1,8 +1,12 @@
+import os
 import random
+import threading
 
 import numpy as np
+import pytest
+import torch
 
-from c4zero import mcts, selfplay
+from c4zero import mcts, net, selfplay
 from c4zero.game import WIDTH, Position
 
 # A full board with no four in a row; the last move (column 6) draws the game.
@@ -118,3 +122,75 @@ def test_moves_are_sampled_below_the_temperature_cutoff_and_most_visited_above_i
     assert {m[1] for m in moves(1)} == {"4"}                  # ply 1 is the centre-first most-visited move
     assert len({m[1] for m in moves(2)}) >= 4                 # a cutoff of 2 samples ply 1 as well
     assert {m[0] for m in moves(0)} == {"4"}
+
+
+def forced_net(column: int) -> net.PolicyValueNet:
+    """A net whose policy puts nearly everything on one column, whatever the board."""
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    with torch.no_grad():
+        model.policy_head[-1].weight.zero_()
+        model.policy_head[-1].bias.zero_()
+        model.policy_head[-1].bias[column] = 20.0
+    return model
+
+
+@pytest.fixture(scope="module", params=[1, 2], ids=["in-process", "two-workers"])
+def pool(request):
+    with selfplay.SelfPlayPool(request.param) as p:
+        yield p
+
+
+def test_pool_plays_every_game_and_merges_the_examples(pool):
+    data = pool.play(net.PolicyValueNet(filters=4, blocks=1), n_games=5, n_sims=4, seed=0)
+    assert len(data.moves) == 5
+    assert len(data.planes) == len(data.policy) == len(data.value) == sum(len(m) for m in data.moves)
+
+
+def test_pool_plays_with_the_weights_it_is_sent_each_time(pool):
+    for column in (0, 6):  # the same pool, new weights: nothing may be cached from the last call
+        data = pool.play(forced_net(column), n_games=2, n_sims=1, seed=0, temperature_plies=0, dirichlet_alpha=None)
+        assert {m[0] for m in data.moves} == {str(column + 1)}
+
+
+def test_pool_games_differ_between_workers_and_repeat_with_the_same_seed(pool):
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    first = pool.play(model, n_games=2, n_sims=4, seed=7).moves
+    assert first[0] != first[1]
+    assert pool.play(model, n_games=2, n_sims=4, seed=7).moves == first
+    assert pool.play(model, n_games=2, n_sims=4, seed=8).moves != first
+
+
+def test_pool_passes_the_search_options_to_every_worker(pool):
+    flat = forced_net(0)
+    with torch.no_grad():
+        flat.policy_head[-1].bias.zero_()
+        flat.value_head[-1].weight.zero_()
+        flat.value_head[-1].bias.zero_()
+    data = pool.play(flat, n_games=2, n_sims=70, seed=0, dirichlet_alpha=None)
+    first_of_each_game = data.policy[[0, len(data.moves[0])]]
+    np.testing.assert_allclose(first_of_each_game, 1 / WIDTH)
+
+
+class ExitOnArrival:
+    """Kills the process that unpickles it, as a low-memory kill would."""
+
+    def __reduce__(self):
+        return (os._exit, (1,))
+
+
+def test_a_dead_worker_fails_the_call_instead_of_hanging():
+    pool = selfplay.SelfPlayPool(2)
+    outcome = []
+
+    def call():
+        try:
+            pool.play(net.PolicyValueNet(filters=4, blocks=1), n_games=2, n_sims=2, seed=0, c_puct=ExitOnArrival())
+        except Exception as error:  # noqa: BLE001
+            outcome.append(error)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive(), "play hung after a worker died"
+    assert outcome and "process" in str(outcome[0]).lower()
+    pool.close()

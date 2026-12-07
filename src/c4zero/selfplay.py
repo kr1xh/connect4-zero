@@ -1,17 +1,23 @@
 """Self-play: games the search plays against itself, turned into training examples.
 
 All unfinished games are searched together, one `run_mcts` call per move step, so the network
-sees their leaves in batches. Each position played through becomes one example: its planes, the
+sees their leaves in batches. `SelfPlayPool` splits the games over worker processes: half the time
+goes to the tree search in Python, and three workers play twice as many games per second as one
+process with four torch threads (scripts/profile_selfplay.py). Each position played through becomes one example: its planes, the
 share of root visits per column, and the game's result for the side to move there.
 """
 from __future__ import annotations
 
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
+import torch
 
 from c4zero.game import Position
 from c4zero.mcts import Evaluator, run_mcts, select_move
+from c4zero.net import NetEvaluator, PolicyValueNet
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,50 @@ def play_games(evaluator: Evaluator, n_games: int, n_sims: int, rng: np.random.G
         value=np.array(value, dtype=np.float32),
         moves=moves,
     )
+
+
+def _play_with(job: tuple) -> SelfPlayData:
+    config, state, n_games, n_sims, seed, options = job
+    model = PolicyValueNet(**config)
+    model.load_state_dict(state)
+    return play_games(NetEvaluator(model), n_games, n_sims, np.random.default_rng(seed), **options)
+
+
+class SelfPlayPool:
+    """Worker processes that stay alive between calls, so torch is imported once per run.
+    With one worker the games run in this process."""
+
+    def __init__(self, workers: int = 3) -> None:
+        self.workers = workers
+        # A ProcessPoolExecutor, not a multiprocessing.Pool: if a worker is killed (low memory) the call
+        # fails, where Pool would replace the worker and wait forever for its lost games.
+        # One torch thread per worker: the workers are the parallelism.
+        self._pool = (ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"),
+                                          initializer=torch.set_num_threads, initargs=(1,))
+                      if workers > 1 else None)
+
+    def play(self, model: PolicyValueNet, n_games: int, n_sims: int, seed: int, **options) -> SelfPlayData:
+        """`play_games` with `model`'s current weights, the games shared out over the workers."""
+        shares = [n_games // self.workers + (i < n_games % self.workers) for i in range(self.workers)]
+        jobs = [(model.config, model.state_dict(), share, n_sims, [seed, i], options)
+                for i, share in enumerate(shares) if share]
+        parts = list(self._pool.map(_play_with, jobs)) if self._pool else [_play_with(j) for j in jobs]
+        return SelfPlayData(
+            planes=np.concatenate([p.planes for p in parts]),
+            policy=np.concatenate([p.policy for p in parts]),
+            value=np.concatenate([p.value for p in parts]),
+            moves=[m for p in parts for m in p.moves],
+        )
+
+    def close(self) -> None:
+        if self._pool:
+            self._pool.shutdown()
+
+    def __enter__(self) -> "SelfPlayPool":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
 
 def mirror(planes: np.ndarray, policy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
