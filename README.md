@@ -18,6 +18,14 @@ python scripts/get_pons_sets.py        # optional: the solver test sets, into da
 python -m pytest -q
 ```
 
+## Training
+
+```bash
+python -m c4zero.train --name main --generations 100
+```
+
+`--generations` is the total to reach. The same command resumes a stopped run from `models/main/checkpoint.pt`; each generation's results are a line in `results/main.jsonl`.
+
 ## Benchmark
 
 `bench/positions.tsv` holds 3,500 positions, one per mirror pair, with the solver's score for every legal move: 1,000 each at plies 10–19, 20–29 and 30+, and 500 at plies 4–9, where solving is slowest. Each row is `moves`, `ply`, the seven scores (`x` for a full column) and the flags `win` (the side to move can win at once) and `block` (the opponent threatens to). The file resumes, so it can be extended:

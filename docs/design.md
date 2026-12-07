@@ -86,6 +86,34 @@ The default is 24 × 2: it meets the target of about 10 ms, and its five 3×3 co
 
 The rule, set before measuring: use workers only if they give at least 1.5 times the games per second of one process and stay under 1.2 GB. They give 2.1 times, so self-play uses 3 workers (`SelfPlayPool`), started once per run. A generation starts at 192 games (64 a worker) of 50 simulations, then 100 training steps; the pilot run in the next phase retunes these.
 
+## The training loop
+
+Starting values, to be retuned by the pilot run:
+
+| Setting | Value |
+|---|---|
+| Workers, games per generation, simulations per move | 3, 192, 50 |
+| Root noise | Dirichlet 1.0, fraction 0.25 |
+| Temperature | 1 for the first 10 plies, then the most-visited move |
+| c_puct | 1.5 |
+| Replay window | last 5 generations, mirrored with probability 1/2 when sampled |
+| Optimizer | AdamW, lr 1e-3, weight decay 1e-4, batch 256, 100 steps per generation |
+| Targets | root visit shares; game result for the side to move |
+| Gating | none: every new net plays the next games |
+| Grading each generation | raw policy and 50-simulation search on 100 benchmark positions per ply band |
+
+A generation writes its metrics line, its weights and then the checkpoint. The checkpoint is written last and swapped in whole, so a killed run redoes the unfinished generation.
+
+Smoke run, 3 generations as a hidden scheduled task (`scripts/train.vbs`), with the main process killed during generation 1 and the same command run again:
+
+| Generation | Games so far | Mean game length | Self-play s so far | Training s so far |
+|---|---|---|---|---|
+| 0 | 192 | 21.5 | 28 | 6 |
+| 1 | 384 | 18.6 | 55 | 10 |
+| 2 | 576 | 18.7 | 76 | 15 |
+
+The metrics held each generation once, all three weight files existed, and the whole process tree used about 1.1 GB. A generation took 29 to 38 seconds including grading. The first kill found that the three workers outlived the main process; they now exit with it. Three generations say nothing about learning: that is Study 1.
+
 ## Milestones
 
 **v0.1 Foundations**
