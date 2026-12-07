@@ -9,6 +9,7 @@ share of root visits per column, and the game's result for the side to move ther
 from __future__ import annotations
 
 import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -79,16 +80,19 @@ class SelfPlayPool:
 
     def __init__(self, workers: int = 3) -> None:
         self.workers = workers
-        # one torch thread per worker: the workers are the parallelism
-        self._pool = (multiprocessing.get_context("spawn").Pool(workers, initializer=torch.set_num_threads,
-                                                                initargs=(1,)) if workers > 1 else None)
+        # A ProcessPoolExecutor, not a multiprocessing.Pool: if a worker is killed (low memory) the call
+        # fails, where Pool would replace the worker and wait forever for its lost games.
+        # One torch thread per worker: the workers are the parallelism.
+        self._pool = (ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"),
+                                          initializer=torch.set_num_threads, initargs=(1,))
+                      if workers > 1 else None)
 
     def play(self, model: PolicyValueNet, n_games: int, n_sims: int, seed: int, **options) -> SelfPlayData:
         """`play_games` with `model`'s current weights, the games shared out over the workers."""
         shares = [n_games // self.workers + (i < n_games % self.workers) for i in range(self.workers)]
         jobs = [(model.config, model.state_dict(), share, n_sims, [seed, i], options)
                 for i, share in enumerate(shares) if share]
-        parts = self._pool.map(_play_with, jobs, chunksize=1) if self._pool else [_play_with(j) for j in jobs]
+        parts = list(self._pool.map(_play_with, jobs)) if self._pool else [_play_with(j) for j in jobs]
         return SelfPlayData(
             planes=np.concatenate([p.planes for p in parts]),
             policy=np.concatenate([p.policy for p in parts]),
@@ -98,8 +102,7 @@ class SelfPlayPool:
 
     def close(self) -> None:
         if self._pool:
-            self._pool.close()
-            self._pool.join()
+            self._pool.shutdown()
 
     def __enter__(self) -> "SelfPlayPool":
         return self

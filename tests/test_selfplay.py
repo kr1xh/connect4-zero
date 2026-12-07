@@ -1,4 +1,6 @@
+import os
 import random
+import threading
 
 import numpy as np
 import pytest
@@ -167,3 +169,28 @@ def test_pool_passes_the_search_options_to_every_worker(pool):
     data = pool.play(flat, n_games=2, n_sims=70, seed=0, dirichlet_alpha=None)
     first_of_each_game = data.policy[[0, len(data.moves[0])]]
     np.testing.assert_allclose(first_of_each_game, 1 / WIDTH)
+
+
+class ExitOnArrival:
+    """Kills the process that unpickles it, as a low-memory kill would."""
+
+    def __reduce__(self):
+        return (os._exit, (1,))
+
+
+def test_a_dead_worker_fails_the_call_instead_of_hanging():
+    pool = selfplay.SelfPlayPool(2)
+    outcome = []
+
+    def call():
+        try:
+            pool.play(net.PolicyValueNet(filters=4, blocks=1), n_games=2, n_sims=2, seed=0, c_puct=ExitOnArrival())
+        except Exception as error:  # noqa: BLE001
+            outcome.append(error)
+
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive(), "play hung after a worker died"
+    assert outcome and "process" in str(outcome[0]).lower()
+    pool.close()
