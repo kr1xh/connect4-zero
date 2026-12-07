@@ -1,10 +1,12 @@
 """Self-play: games the search plays against itself, turned into training examples.
 
 All unfinished games are searched together, one `run_mcts` call per move step, so the network
-sees their leaves in batches. `SelfPlayPool` splits the games over worker processes: half the time
-goes to the tree search in Python, and three workers play twice as many games per second as one
-process with four torch threads (scripts/profile_selfplay.py). Each position played through becomes one example: its planes, the
+sees their leaves in batches. Each position played through becomes one example: its planes, the
 share of root visits per column, and the game's result for the side to move there.
+
+`SelfPlayPool` splits the games over worker processes. Half the time goes to the tree search in
+Python, so three workers play twice as many games per second as one process with four torch
+threads (scripts/profile_selfplay.py).
 """
 from __future__ import annotations
 
