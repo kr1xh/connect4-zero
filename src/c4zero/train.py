@@ -1,0 +1,198 @@
+"""The generation loop: play games with the current net, train on the newest ones, grade, checkpoint.
+
+    python -m c4zero.train --name main --generations 100
+
+--generations is the total to reach. Running the same name again resumes from its checkpoint, so
+pass the same options. Files: models/<name>/gen_NNN.pt (weights after each generation),
+models/<name>/checkpoint.pt (everything needed to resume) and results/<name>.jsonl (one line per
+generation).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+from collections import deque
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn import functional as F
+
+from c4zero import bench, selfplay
+from c4zero.game import Position
+from c4zero.mcts import run_mcts, select_move
+from c4zero.net import BLOCKS, FILTERS, NetEvaluator, PolicyValueNet
+
+
+@dataclass(frozen=True)
+class Config:
+    workers: int = 3
+    games: int = 192          # per generation
+    sims: int = 50
+    steps: int = 100          # training steps per generation
+    batch_size: int = 256
+    window: int = 5           # generations kept in the replay buffer
+    lr: float = 1e-3
+    weight_decay: float = 1e-4
+    eval_limit: int = 100     # benchmark rows per ply band
+    eval_sims: int = 50
+    filters: int = FILTERS
+    blocks: int = BLOCKS
+    bench: str = bench.DEFAULT_PATH
+    seed: int = 0
+
+
+class ReplayBuffer:
+    """The examples of the last `window` generations, oldest first."""
+
+    def __init__(self, window: int) -> None:
+        self.generations: deque[tuple[np.ndarray, np.ndarray, np.ndarray]] = deque(maxlen=window)
+
+    def add(self, data: selfplay.SelfPlayData) -> None:
+        self.generations.append((data.planes, data.policy, data.value))
+
+    def __len__(self) -> int:
+        return sum(len(value) for _, _, value in self.generations)
+
+    def sample(self, batch_size: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Examples drawn with replacement, each mirrored with probability 1/2."""
+        planes, policy, value = (np.concatenate(parts) for parts in zip(*self.generations))
+        index = rng.integers(len(value), size=batch_size)
+        planes, policy, value = planes[index], policy[index], value[index]
+        flip = rng.random(batch_size) < 0.5
+        planes[flip], policy[flip] = selfplay.mirror(planes[flip], policy[flip])
+        return planes, policy, value
+
+
+def train_step(model: PolicyValueNet, optimizer: torch.optim.Optimizer, planes: np.ndarray, policy: np.ndarray,
+               value: np.ndarray) -> tuple[float, float]:
+    """One optimizer step. Returns the policy loss (cross-entropy to the visit shares) and the value loss."""
+    model.train()
+    logits, predicted = model(torch.from_numpy(planes))
+    policy_loss = -(torch.from_numpy(policy) * F.log_softmax(logits, dim=1)).sum(dim=1).mean()
+    value_loss = F.mse_loss(predicted, torch.from_numpy(value))
+    optimizer.zero_grad()
+    (policy_loss + value_loss).backward()
+    optimizer.step()
+    return policy_loss.item(), value_loss.item()
+
+
+def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int) -> dict:
+    """Benchmark accuracy of the raw policy and of the search, every position searched in one batch."""
+    positions = [Position.from_moves(row.moves) for row in rows]
+    evaluator = NetEvaluator(model)
+    priors, _ = evaluator(positions)
+    rng = np.random.default_rng(0)  # unused: no root noise and temperature 0
+    visits = run_mcts(positions, evaluator, sims, rng=rng)
+    policy = {p.key(): max(p.legal_moves(), key=row.__getitem__) for p, row in zip(positions, priors)}
+    search = {p.key(): select_move(v, 0, rng) for p, v in zip(positions, visits)}
+    return {name: bench.accuracy(lambda p, c=choice: c[p.key()], rows)
+            for name, choice in (("policy", policy), ("search", search))}
+
+
+def _replace(path: Path, write) -> None:
+    """Write next to the file, then swap it in: a kill leaves either the old file or the new one."""
+    temporary = path.with_name(path.name + ".tmp")
+    write(temporary)
+    os.replace(temporary, path)
+
+
+def save_checkpoint(path: Path, state: dict) -> None:
+    _replace(path, lambda temporary: torch.save(state, temporary))
+
+
+def load_checkpoint(path: Path) -> dict:
+    # weights_only=False for the numpy arrays: only ever load checkpoints this program wrote
+    return torch.load(path, weights_only=False)
+
+
+def _drop_unfinished(metrics: Path, generations: int) -> None:
+    """Keep the lines of generations the checkpoint holds; a kill can leave a later or a half-written one."""
+    if not metrics.exists():
+        return
+    kept = []
+    for line in metrics.read_text(encoding="utf-8").splitlines():
+        try:
+            if json.loads(line)["generation"] < generations:
+                kept.append(line + "\n")
+        except json.JSONDecodeError:
+            pass
+    _replace(metrics, lambda temporary: temporary.write_text("".join(kept), encoding="utf-8"))
+
+
+def run(name: str, generations: int, config: Config = Config(), root: str | Path = ".") -> None:
+    """Train until `generations` generations are done, resuming from the checkpoint if there is one."""
+    models = Path(root) / "models" / name
+    metrics = Path(root) / "results" / f"{name}.jsonl"
+    models.mkdir(parents=True, exist_ok=True)
+    metrics.parent.mkdir(parents=True, exist_ok=True)
+    rows = bench._first_per_band(bench.load_bench(config.bench), config.eval_limit)
+
+    torch.manual_seed(config.seed)
+    model = PolicyValueNet(config.filters, config.blocks)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
+    buffer = ReplayBuffer(config.window)
+    rng = np.random.default_rng(config.seed)
+    counters = {"generation": 0, "games": 0, "positions": 0, "selfplay_seconds": 0.0, "train_seconds": 0.0}
+    if (models / "checkpoint.pt").exists():
+        saved = load_checkpoint(models / "checkpoint.pt")
+        model.load_state_dict(saved["model"])
+        optimizer.load_state_dict(saved["optimizer"])
+        for group in optimizer.param_groups:  # the options of this run win over the saved ones
+            group.update(lr=config.lr, weight_decay=config.weight_decay)
+        buffer.generations.extend(saved["buffer"])
+        rng.bit_generator.state = saved["rng"]
+        counters = saved["counters"]
+    _drop_unfinished(metrics, counters["generation"])
+
+    with selfplay.SelfPlayPool(config.workers) as pool:
+        for generation in range(counters["generation"], generations):
+            start = time.perf_counter()
+            data = pool.play(model, config.games, config.sims, seed=config.seed * 1_000_000 + generation)
+            played = time.perf_counter()
+            buffer.add(data)
+            losses = np.mean([train_step(model, optimizer, *buffer.sample(config.batch_size, rng))
+                              for _ in range(config.steps)], axis=0)
+            trained = time.perf_counter()
+            counters = {
+                "generation": generation + 1,
+                "games": counters["games"] + len(data.moves),
+                "positions": counters["positions"] + len(data.value),
+                "selfplay_seconds": counters["selfplay_seconds"] + played - start,
+                "train_seconds": counters["train_seconds"] + trained - played,
+            }
+            line = {**counters, "generation": generation,
+                    "policy_loss": float(losses[0]), "value_loss": float(losses[1]),
+                    "game_length": len(data.value) / len(data.moves),
+                    "accuracy": evaluate(model, rows, config.eval_sims)}
+            # The checkpoint goes last: until it is written this generation is not done, and a rerun redoes it.
+            with metrics.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+            torch.save(model.state_dict(), models / f"gen_{generation:03d}.pt")
+            save_checkpoint(models / "checkpoint.pt", {
+                "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                "buffer": list(buffer.generations), "rng": rng.bit_generator.state,
+                "counters": counters, "config": asdict(config)})
+            shares = "  ".join(f"{band} {a['value']:.0%}" for band, a in line["accuracy"]["search"].items())
+            print(f"generation {generation}: {counters['games']} games, loss {losses[0]:.3f}/{losses[1]:.3f}, "
+                  f"{time.perf_counter() - start:.0f} s, search value accuracy {shares}", flush=True)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m c4zero.train", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--generations", type=int, required=True)
+    parser.add_argument("--root", default=".", help="folder that holds models/ and results/")
+    for field in fields(Config):
+        parser.add_argument("--" + field.name.replace("_", "-"), type=type(field.default), default=field.default)
+    args = vars(parser.parse_args(argv))
+    name, generations, root = args.pop("name"), args.pop("generations"), args.pop("root")
+    run(name, generations, Config(**args), root)
+
+
+if __name__ == "__main__":
+    main()
