@@ -9,6 +9,8 @@ share of root visits per column, and the game's result for the side to move ther
 from __future__ import annotations
 
 import multiprocessing
+import os
+import threading
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
@@ -74,6 +76,17 @@ def _play_with(job: tuple) -> SelfPlayData:
     return play_games(NetEvaluator(model), n_games, n_sims, np.random.default_rng(seed), **options)
 
 
+def _exit_with_parent() -> None:
+    multiprocessing.parent_process().join()
+    os._exit(1)
+
+
+def _start_worker() -> None:
+    torch.set_num_threads(1)  # the workers are the parallelism
+    # Without this the workers of a killed run wait for jobs forever and keep their memory.
+    threading.Thread(target=_exit_with_parent, daemon=True).start()
+
+
 class SelfPlayPool:
     """Worker processes that stay alive between calls, so torch is imported once per run.
     With one worker the games run in this process."""
@@ -82,9 +95,8 @@ class SelfPlayPool:
         self.workers = workers
         # A ProcessPoolExecutor, not a multiprocessing.Pool: if a worker is killed (low memory) the call
         # fails, where Pool would replace the worker and wait forever for its lost games.
-        # One torch thread per worker: the workers are the parallelism.
         self._pool = (ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn"),
-                                          initializer=torch.set_num_threads, initargs=(1,))
+                                          initializer=_start_worker)
                       if workers > 1 else None)
 
     def play(self, model: PolicyValueNet, n_games: int, n_sims: int, seed: int, **options) -> SelfPlayData:

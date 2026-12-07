@@ -1,6 +1,10 @@
 import os
 import random
+import signal
+import subprocess
+import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -194,3 +198,45 @@ def test_a_dead_worker_fails_the_call_instead_of_hanging():
     assert not thread.is_alive(), "play hung after a worker died"
     assert outcome and "process" in str(outcome[0]).lower()
     pool.close()
+
+
+PARENT = """
+import os, time
+from c4zero import net, selfplay
+
+if __name__ == "__main__":
+    pool = selfplay.SelfPlayPool(2)
+    pool.play(net.PolicyValueNet(filters=4, blocks=1), n_games=2, n_sims=2, seed=0)
+    print(os.getpid(), *pool._pool._processes, flush=True)
+    time.sleep(120)
+"""
+
+
+def running(pid: int) -> bool:
+    if os.name == "nt":  # os.kill(pid, 0) on Windows would signal the process, not test it
+        listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in listing.stdout.split()
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_workers_exit_when_the_main_process_is_killed(tmp_path):
+    script = tmp_path / "parent.py"
+    script.write_text(PARENT, encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    parent, *workers = map(int, process.stdout.readline().split())
+    try:
+        assert len(workers) == 2 and all(running(w) for w in workers)
+        os.kill(parent, signal.SIGTERM)  # only the parent, as a low-memory kill would
+        deadline = time.monotonic() + 30
+        while any(running(w) for w in workers) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert not any(running(w) for w in workers), "workers outlived their parent"
+    finally:
+        process.kill()
+        for pid in workers:
+            if running(pid):
+                os.kill(pid, signal.SIGTERM)
