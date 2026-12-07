@@ -1,0 +1,248 @@
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from c4zero import bench, mcts, net, selfplay, train
+from c4zero.game import WIDTH, Position
+
+TINY = train.Config(workers=1, games=4, sims=4, steps=2, batch_size=8, window=2, eval_limit=3, eval_sims=4,
+                    filters=4, blocks=1)
+
+
+def small_bench(path):
+    moves = ["4444", "443322", "121212343434", "111111222222", "4455"]
+    assert not any(Position.from_moves(m).is_terminal() for m in moves)
+    bench.append_rows(path, [bench.Row(m, len(m), [1, 0, -1, 1, -1, 0, -1], False, False) for m in moves])
+    return path
+
+
+@pytest.fixture
+def config(tmp_path):
+    return replace(TINY, bench=str(small_bench(tmp_path / "positions.tsv")))
+
+
+def metrics(root, name="t"):
+    return [json.loads(line) for line in (root / "results" / f"{name}.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def checkpoint(root, name="t"):
+    return train.load_checkpoint(root / "models" / name / "checkpoint.pt")
+
+
+def example_data(n: int, fill: float = 0.0) -> selfplay.SelfPlayData:
+    planes = np.full((n, 2, 6, 7), fill, dtype=np.float32)
+    policy = np.full((n, WIDTH), 1 / WIDTH, dtype=np.float32)
+    return selfplay.SelfPlayData(planes, policy, np.full(n, fill, dtype=np.float32), [])
+
+
+def test_train_step_teaches_the_policy_column_and_the_value_sign():
+    torch.manual_seed(0)
+    model = net.PolicyValueNet(filters=8, blocks=1)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+    planes = np.stack([Position.from_moves(m).to_planes() for m in ("", "4", "44", "445")])
+    policy = np.zeros((4, WIDTH), dtype=np.float32)
+    policy[:, 2] = 1
+    value = np.ones(4, dtype=np.float32)
+    first = train.train_step(model, optimizer, planes, policy, value)
+    for _ in range(60):
+        last = train.train_step(model, optimizer, planes, policy, value)
+    assert last[0] < first[0] and last[1] < first[1] and model.training
+    priors, values = net.NetEvaluator(model)([Position(), Position.from_moves("4")])
+    assert (priors.argmax(axis=1) == 2).all() and (values > 0.5).all()
+
+
+def test_buffer_keeps_only_the_newest_generations():
+    buffer = train.ReplayBuffer(window=2)
+    for fill in (1.0, 2.0, 3.0):
+        buffer.add(example_data(3, fill))
+    assert len(buffer) == 6
+    _, _, value = buffer.sample(200, np.random.default_rng(0))
+    assert set(value.tolist()) == {2.0, 3.0}
+
+
+def test_sampling_mirrors_about_half_the_examples_planes_and_policy_together():
+    pos = Position.from_moves("112")
+    policy = np.arange(WIDTH, dtype=np.float32) / 21
+    buffer = train.ReplayBuffer(window=1)
+    buffer.add(selfplay.SelfPlayData(pos.to_planes()[None], policy[None], np.zeros(1, dtype=np.float32), []))
+    planes, targets, _ = buffer.sample(200, np.random.default_rng(0))
+    mirrored = [np.array_equal(p, pos.mirror().to_planes()) for p in planes]
+    assert 60 < sum(mirrored) < 140
+    for flipped, p, target in zip(mirrored, planes, targets):
+        np.testing.assert_array_equal(p, (pos.mirror() if flipped else pos).to_planes())
+        np.testing.assert_array_equal(target, policy[::-1] if flipped else policy)
+
+
+def test_batched_evaluation_matches_grading_position_by_position(tmp_path):
+    torch.manual_seed(1)
+    model = net.PolicyValueNet(filters=4, blocks=1).train()
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    result = train.evaluate(model, rows, sims=20)
+    evaluator = net.NetEvaluator(model)
+
+    def raw(pos):
+        priors = evaluator([pos])[0][0]
+        return max(pos.legal_moves(), key=lambda c: priors[c])
+
+    assert result["policy"] == bench.accuracy(raw, rows)
+    assert result["search"] == bench.accuracy(bench.mcts_agent(evaluator, 20, seed=0), rows)
+    assert model.training  # evaluation leaves the mode as it found it
+
+
+def test_a_run_writes_weights_checkpoint_and_one_metrics_line_per_generation(tmp_path, config):
+    train.run("t", 2, config, root=tmp_path)
+    lines = metrics(tmp_path)
+    assert [m["generation"] for m in lines] == [0, 1]
+    assert lines[1]["games"] == 2 * config.games and lines[1]["positions"] > lines[0]["positions"]
+    assert lines[1]["train_seconds"] > lines[0]["train_seconds"] > 0
+    assert set(lines[0]["accuracy"]) == {"policy", "search"}
+    models = tmp_path / "models" / "t"
+    for name in ("gen_000.pt", "gen_001.pt"):
+        net.PolicyValueNet(filters=4, blocks=1).load_state_dict(torch.load(models / name))
+    saved = checkpoint(tmp_path)
+    assert saved["counters"]["generation"] == 2
+    for key, tensor in torch.load(models / "gen_001.pt").items():
+        torch.testing.assert_close(tensor, saved["model"][key])
+
+
+def test_running_again_continues_where_it_stopped(tmp_path, config, monkeypatch):
+    seeds = []
+    play = selfplay.SelfPlayPool.play
+
+    def spy(self, model, n_games, n_sims, seed, **options):
+        seeds.append(seed)
+        return play(self, model, n_games, n_sims, seed, **options)
+
+    monkeypatch.setattr(selfplay.SelfPlayPool, "play", spy)
+    train.run("t", 2, config, root=tmp_path)
+    before = checkpoint(tmp_path)
+    train.run("t", 3, config, root=tmp_path)
+    after = checkpoint(tmp_path)
+    assert [m["generation"] for m in metrics(tmp_path)] == [0, 1, 2]
+    assert after["counters"]["games"] == 3 * config.games
+    assert len(set(seeds)) == 3 == len(seeds)  # a new seed each generation, nothing replayed
+    # the buffer carried over: the window of 2 holds generation 1 as it was saved, then generation 2
+    np.testing.assert_array_equal(after["buffer"][0][0], before["buffer"][1][0])
+    steps = [state["step"] for state in after["optimizer"]["state"].values()]
+    assert steps and all(int(s) == 3 * config.steps for s in steps)
+
+
+@pytest.mark.parametrize("where", ["evaluate", "save_checkpoint"])
+def test_a_crash_in_a_generation_leaves_no_duplicate_and_no_gap(tmp_path, config, monkeypatch, where):
+    real = getattr(train, where)
+    calls = []
+
+    def crash_second_time(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt("killed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(train, where, crash_second_time)
+    with pytest.raises(KeyboardInterrupt):
+        train.run("t", 3, config, root=tmp_path)
+    assert checkpoint(tmp_path)["counters"]["generation"] == 1
+    monkeypatch.setattr(train, where, real)
+    train.run("t", 3, config, root=tmp_path)
+    lines = metrics(tmp_path)
+    assert [m["generation"] for m in lines] == [0, 1, 2]
+    assert [m["games"] for m in lines] == [4, 8, 12]
+
+
+def test_a_half_written_metrics_line_is_dropped_on_resume(tmp_path, config):
+    train.run("t", 1, config, root=tmp_path)
+    with (tmp_path / "results" / "t.jsonl").open("a", encoding="utf-8") as f:
+        f.write('{"generation": 1, "games"')
+    train.run("t", 2, config, root=tmp_path)
+    assert [m["generation"] for m in metrics(tmp_path)] == [0, 1]
+
+
+def test_a_failed_checkpoint_write_leaves_the_previous_one_readable(tmp_path, config, monkeypatch):
+    train.run("t", 1, config, root=tmp_path)
+    real_save = torch.save
+
+    def half_a_file(obj, path, *args, **kwargs):
+        if Path(path).name.startswith("checkpoint"):  # not the whole path: tmp_path holds the test's name
+            with open(path, "wb") as f:
+                f.write(b"half")
+            raise OSError("disk full")
+        return real_save(obj, path, *args, **kwargs)
+
+    monkeypatch.setattr(torch, "save", half_a_file)
+    with pytest.raises(OSError):
+        train.run("t", 2, config, root=tmp_path)
+    assert checkpoint(tmp_path)["counters"]["generation"] == 1
+    monkeypatch.setattr(torch, "save", real_save)
+    train.run("t", 2, config, root=tmp_path)
+    assert checkpoint(tmp_path)["counters"]["generation"] == 2
+
+
+def test_command_line_runs_and_resumes(tmp_path, config):
+    args = ["--name", "cli", "--root", str(tmp_path), "--bench", config.bench, "--workers", "1", "--games", "2",
+            "--sims", "2", "--steps", "1", "--batch-size", "4", "--eval-limit", "2", "--eval-sims", "2",
+            "--filters", "4", "--blocks", "1"]
+    train.main(args + ["--generations", "1"])
+    train.main(args + ["--generations", "2"])
+    assert [m["generation"] for m in metrics(tmp_path, "cli")] == [0, 1]
+
+
+def test_resume_restores_the_sampling_generator_and_applies_new_optimizer_options(tmp_path, config, monkeypatch):
+    train.run("t", 1, config, root=tmp_path)
+    saved = checkpoint(tmp_path)
+    states = []
+    sample = train.ReplayBuffer.sample
+
+    def spy(self, batch_size, rng):
+        states.append(rng.bit_generator.state)
+        return sample(self, batch_size, rng)
+
+    monkeypatch.setattr(train.ReplayBuffer, "sample", spy)
+    train.run("t", 2, replace(config, lr=0.5, weight_decay=0.25), root=tmp_path)
+    assert states[0] == saved["rng"]
+    group = checkpoint(tmp_path)["optimizer"]["param_groups"][0]
+    assert (group["lr"], group["weight_decay"]) == (0.5, 0.25)
+
+
+def test_the_metrics_line_is_on_disk_before_the_checkpoint_that_counts_it(tmp_path, config, monkeypatch):
+    save = train.save_checkpoint
+
+    def check_then_save(path, state):
+        assert [m["generation"] for m in metrics(tmp_path)] == list(range(state["counters"]["generation"]))
+        save(path, state)
+
+    monkeypatch.setattr(train, "save_checkpoint", check_then_save)
+    train.run("t", 2, config, root=tmp_path)
+
+
+def test_raw_policy_accuracy_follows_the_net_priors(tmp_path):
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    for column, share in ((0, 1.0), (6, 0.0)):  # column 0 wins in every stub row, column 6 loses
+        with torch.no_grad():
+            model.policy_head[-1].weight.zero_()
+            model.policy_head[-1].bias.zero_()
+            model.policy_head[-1].bias[column] = 20.0
+        # the one row whose column 0 is full chooses another column, so it is left out
+        open_rows = [r for r in rows if Position.from_moves(r.moves).can_play(column)]
+        result = train.evaluate(model, open_rows, sims=1)["policy"]
+        assert {band["value"] for band in result.values()} == {share}
+
+
+def test_resume_plays_with_the_saved_weights(tmp_path, config, monkeypatch):
+    train.run("t", 1, config, root=tmp_path)
+    saved = checkpoint(tmp_path)["model"]
+    seen = []
+    play = selfplay.SelfPlayPool.play
+
+    def spy(self, model, *args, **kwargs):
+        seen.append({k: v.clone() for k, v in model.state_dict().items()})
+        return play(self, model, *args, **kwargs)
+
+    monkeypatch.setattr(selfplay.SelfPlayPool, "play", spy)
+    train.run("t", 2, config, root=tmp_path)
+    for key, tensor in saved.items():
+        torch.testing.assert_close(seen[0][key], tensor)
