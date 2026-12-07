@@ -73,6 +73,19 @@ The network is PyTorch. Self-play, the tree search, the solver and all the measu
 
 The default is 24 × 2: it meets the target of about 10 ms, and its five 3×3 convolutions let every cell see the whole 7-column board. At the same cost, 16 × 4 has more depth but less width. Mirror averaging gives exactly mirror-equivariant outputs, a plain convolution cannot, and kernels tied to be mirror-symmetric would stop it telling the two diagonals apart. It doubles the cost, so it is off by default and self-play uses mirrored copies of its positions instead. A larger net is a question for the main run.
 
+## Self-play: one process or workers
+
+`scripts/profile_selfplay.py` on the same laptop, 50 simulations a move. In one process the time splits almost evenly between the network (51%) and the tree search in Python (48%).
+
+| Setup | Games/s | Examples/s | Summed peak memory |
+|---|---|---|---|
+| 1 process, 4 torch threads, 32 games at once | 3.09 | 58 | 236 MB |
+| 1 process, 4 torch threads, 64 games at once | 3.75 | 85 | 237 MB |
+| 1 process, 4 torch threads, 256 games at once | 5.19 | 114 | 295 MB |
+| **3 workers, 1 torch thread each, 85 games each** | **10.67** | **219** | **1,015 MB** |
+
+The rule, set before measuring: use workers only if they give at least 1.5 times the games per second of one process and stay under 1.2 GB. They give 2.1 times, so self-play uses 3 workers (`SelfPlayPool`), started once per run. A generation starts at 192 games (64 a worker) of 50 simulations, then 100 training steps; the pilot run in the next phase retunes these.
+
 ## Milestones
 
 **v0.1 Foundations**
