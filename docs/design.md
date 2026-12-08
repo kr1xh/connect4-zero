@@ -118,7 +118,7 @@ The metrics held each generation once, all three weight files existed, and the w
 
 `python -m experiments.pilot`: the default and four changes of one setting each, 12 minutes of self-play and training apiece, then the last net graded on the whole benchmark with 50 simulations. The rule, written down before the runs: change a setting only if it beats the default by at least 4 points in value accuracy with search, averaged over plies 4–9 and 10–19 (the later bands are high before any training).
 
-| Config | Generations | Games | Seconds per generation | Plies 4–9 and 10–19, search | Same, raw policy | Value error |
+| Config | Generations | Games | Counted seconds per generation | Plies 4–9 and 10–19, search | Same, raw policy | Value error |
 |---|---|---|---|---|---|---|
 | default | 18 | 3,456 | 40 | 85.8 | 77.5 | 0.653 |
 | 32 filters | 11 | 2,112 | 69 | 84.7 | 74.1 | 0.687 |
@@ -128,7 +128,7 @@ The metrics held each generation once, all three weight files existed, and the w
 
 The main run keeps the default. The higher learning rate leads by 1.3 points, under the threshold, and its value error is much worse. The default's value error of 0.653 is below 0.837, which is what always answering "draw" scores, so the loop learns.
 
-Limits: one seed per config; 12 minutes favours settings that learn fast, such as a small net or a high learning rate; and the laptop's speed was uneven (the 32-filter run played positions almost twice as fast in its second half as in its first), so it may have had fewer generations than it should.
+Limits: one seed per config; 12 minutes favours settings that learn fast, such as a small net or a high learning rate; and the laptop's speed was uneven, which matters when configs get equal time. The 32-filter run played 58 positions a second in its first half and 108 in its second, and the higher-learning-rate run 86 and then 129, so both may have had fewer generations than they should. The default held 128 and 125.
 
 ## Milestones
 
