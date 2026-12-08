@@ -246,3 +246,24 @@ def test_resume_plays_with_the_saved_weights(tmp_path, config, monkeypatch):
     train.run("t", 2, config, root=tmp_path)
     for key, tensor in saved.items():
         torch.testing.assert_close(seen[0][key], tensor)
+
+
+def test_a_time_budget_stops_the_run_and_a_rerun_adds_nothing(tmp_path, config):
+    short = replace(config, minutes=1e-9)  # spent as soon as one generation is done
+    train.run("t", 5, short, root=tmp_path)
+    assert [m["generation"] for m in metrics(tmp_path)] == [0]
+    train.run("t", 5, short, root=tmp_path)
+    assert [m["generation"] for m in metrics(tmp_path)] == [0]
+    train.run("t", 2, config, root=tmp_path)  # no budget: runs on to the generation asked for
+    assert [m["generation"] for m in metrics(tmp_path)] == [0, 1]
+
+
+def test_the_time_budget_counts_self_play_and_training_across_resumes(tmp_path, config):
+    train.run("t", 1, config, root=tmp_path)
+    spent = checkpoint(tmp_path)["counters"]
+    seconds = spent["selfplay_seconds"] + spent["train_seconds"]
+    train.run("t", 3, replace(config, minutes=seconds / 60 / 2), root=tmp_path)  # already over
+    assert len(metrics(tmp_path)) == 1
+    # twice what has been spent, in minutes: not over yet (read as seconds it would be)
+    train.run("t", 2, replace(config, minutes=seconds * 2 / 60), root=tmp_path)
+    assert len(metrics(tmp_path)) == 2
