@@ -248,6 +248,26 @@ def accuracy(agent: Agent, rows: list[Row]) -> dict[str, dict[str, float | int]]
     }
 
 
+def calibration(evaluator: Evaluator, rows: list[Row], bins: int = 10) -> dict:
+    """How close the evaluator's values are to the true outcomes (1 win, 0 draw, -1 loss for the side
+    to move): mean squared error per band and overall, and a reliability table over equal value bins."""
+    _, values = evaluator([Position.from_moves(r.moves) for r in rows])
+    values = np.asarray(values, dtype=float)
+    truth = np.array([_outcome(_best(r)) for r in rows], dtype=float)
+    band = np.array([band_of(r.ply) for r in rows])
+    error = (values - truth) ** 2
+    mse = {name: float(error[band == name].mean()) for name in BANDS if (band == name).any()}
+    which = np.clip(((values + 1) / 2 * bins).astype(int), 0, bins - 1)
+    table = []
+    for i in range(bins):
+        inside = which == i
+        n = int(inside.sum())
+        table.append({"lo": -1 + 2 * i / bins, "hi": -1 + 2 * (i + 1) / bins, "n": n,
+                      "predicted": float(values[inside].mean()) if n else None,
+                      "outcome": float(truth[inside].mean()) if n else None})
+    return {"mse": {**mse, "all": float(error.mean())}, "bins": table}
+
+
 def _solver_move(pos: Position) -> int:
     from c4zero import solver
 
