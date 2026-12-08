@@ -114,6 +114,22 @@ Smoke run, 3 generations as a hidden scheduled task (`scripts/train.vbs`), with 
 
 The metrics held each generation once, all three weight files existed, and the whole process tree used about 1.1 GB. A generation took 29 to 38 seconds including grading. The first kill found that the three workers outlived the main process; they now exit with it. Three generations say nothing about learning: that is Study 1.
 
+## Pilot: choosing the main run's settings
+
+`python -m experiments.pilot`: the default and four changes of one setting each, 12 minutes of self-play and training apiece, then the last net graded on the whole benchmark with 50 simulations. The rule, written down before the runs: change a setting only if it beats the default by at least 4 points in value accuracy with search, averaged over plies 4–9 and 10–19 (the later bands are high before any training).
+
+| Config | Generations | Games | Seconds per generation | Plies 4–9 and 10–19, search | Same, raw policy | Value error |
+|---|---|---|---|---|---|---|
+| default | 18 | 3,456 | 40 | 85.8 | 77.5 | 0.653 |
+| 32 filters | 11 | 2,112 | 69 | 84.7 | 74.1 | 0.687 |
+| 100 simulations | 8 | 1,536 | 91 | 80.8 | 71.4 | 0.745 |
+| learning rate 3e-3 | 15 | 2,880 | 49 | 87.1 | 74.8 | 0.817 |
+| 96 games per generation | 31 | 2,976 | 24 | 84.9 | 76.2 | 0.764 |
+
+The main run keeps the default. The higher learning rate leads by 1.3 points, under the threshold, and its value error is much worse. The default's value error of 0.653 is below 0.837, which is what always answering "draw" scores, so the loop learns.
+
+Limits: one seed per config; 12 minutes favours settings that learn fast, such as a small net or a high learning rate; and the laptop's speed was uneven (the 32-filter run played positions almost twice as fast in its second half as in its first), so it may have had fewer generations than it should.
+
 ## Milestones
 
 **v0.1 Foundations**
