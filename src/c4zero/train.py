@@ -2,8 +2,8 @@
 
     python -m c4zero.train --name main --generations 100
 
---generations is the total to reach. Running the same name again resumes from its checkpoint, so
-pass the same options. Files: models/<name>/gen_NNN.pt (weights after each generation),
+--generations is the total to reach; --minutes also stops once self-play and training have taken
+that long in all. Running the same name again resumes from its checkpoint, so pass the same options. Files: models/<name>/gen_NNN.pt (weights after each generation),
 models/<name>/checkpoint.pt (everything needed to resume) and results/<name>.jsonl (one line per
 generation).
 """
@@ -43,6 +43,7 @@ class Config:
     blocks: int = BLOCKS
     bench: str = bench.DEFAULT_PATH
     seed: int = 0
+    minutes: float = 0.0      # no new generation after this much self-play and training; 0 is no limit
 
 
 class ReplayBuffer:
@@ -150,6 +151,8 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
 
     with selfplay.SelfPlayPool(config.workers) as pool:
         for generation in range(counters["generation"], generations):
+            if config.minutes and counters["selfplay_seconds"] + counters["train_seconds"] >= 60 * config.minutes:
+                break
             start = time.perf_counter()
             data = pool.play(model, config.games, config.sims, seed=config.seed * 1_000_000 + generation)
             played = time.perf_counter()
