@@ -6,7 +6,7 @@ Connect Four is solved, so there is no need to guess how strong the agent is. A 
 
 The network is PyTorch. Self-play, the tree search, the solver and the measurement are written here.
 
-**Status:** v0.2.0: the game, the solver, the benchmark, tree search, the three baselines, the network and the self-play training loop. The main training run comes next. The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues). Measured results, starting with the baselines, are in [REPORT.md](REPORT.md).
+**Status:** v0.2.0: the game, the solver, the benchmark, tree search, the three baselines, the network and the self-play training loop. The main training run is done: Study 1 in [REPORT.md](REPORT.md) shows its learning curve and how the trained agent compares with the baselines. The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues). Measured results, starting with the baselines, are in [REPORT.md](REPORT.md).
 
 ## Setup
 

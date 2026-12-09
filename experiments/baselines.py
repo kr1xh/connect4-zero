@@ -40,11 +40,11 @@ def table(results: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def update_report(path: Path, text: str) -> None:
+def update_report(path: Path, text: str, begin: str = BEGIN, end: str = END) -> None:
     report = path.read_text(encoding="utf-8")
-    head, rest = report.split(BEGIN, 1)
-    _, tail = rest.split(END, 1)
-    path.write_text(f"{head}{BEGIN}\n{text}{END}{tail}", encoding="utf-8")
+    head, rest = report.split(begin, 1)
+    _, tail = rest.split(end, 1)
+    path.write_text(f"{head}{begin}\n{text}{end}{tail}", encoding="utf-8")
 
 
 def plot(results: list[dict], path: Path) -> None:
