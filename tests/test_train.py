@@ -267,3 +267,17 @@ def test_the_time_budget_counts_self_play_and_training_across_resumes(tmp_path, 
     # twice what has been spent, in minutes: not over yet (read as seconds it would be)
     train.run("t", 2, replace(config, minutes=seconds * 2 / 60), root=tmp_path)
     assert len(metrics(tmp_path)) == 2
+
+
+def test_evaluation_in_chunks_gives_the_same_answer_with_one_search_per_chunk(tmp_path, monkeypatch):
+    torch.manual_seed(2)
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    roots = []
+    run_mcts = train.run_mcts
+    monkeypatch.setattr(train, "run_mcts", lambda positions, *a, **k: roots.append(len(positions)) or run_mcts(positions, *a, **k))
+    whole = train.evaluate(model, rows, sims=6, chunk=100)
+    assert roots == [5]
+    roots.clear()
+    assert train.evaluate(model, rows, sims=6, chunk=2) == whole
+    assert roots == [2, 2, 1]
