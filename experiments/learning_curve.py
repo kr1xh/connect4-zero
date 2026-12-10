@@ -5,7 +5,9 @@
 For every k-th generation, and the last one, this measures move accuracy on the whole benchmark,
 value calibration, and conversion against the perfect solver for the raw policy and for search,
 on the same positions the baselines played. Each result is results/<name>/eval/gen_NNN.json; a
-finished one is not graded again, so a stopped run resumes.
+finished one is not graded again, so a stopped run resumes. --generations grades the named ones
+instead, and --out puts them in another folder (results/<name>/<out>) so other settings, such as
+more simulations, keep their own results.
 
 Grade after training has stopped. This reads the run's checkpoint.pt, and on Windows a file that
 is open for reading cannot be swapped, which would stop the training run.
@@ -56,21 +58,26 @@ def main(argv=None) -> None:
     ap.add_argument("--root", default=".", help="folder that holds models/ and results/")
     ap.add_argument("--bench", default=bench.DEFAULT_PATH)
     ap.add_argument("--every", type=int, default=1, help="grade each k-th generation, and the last")
+    ap.add_argument("--generations", type=int, nargs="+", help="grade only these generations")
+    ap.add_argument("--out", default="eval", help="folder under results/<name>/ for the results")
     ap.add_argument("--sims", type=int, default=50)
     ap.add_argument("--conversion", type=int, default=200, help="won and drawn positions to play out")
     args = ap.parse_args(argv)
 
     models = Path(args.root) / "models" / args.name
-    out = Path(args.root) / "results" / args.name / "eval"
-    out.mkdir(parents=True, exist_ok=True)
+    out = Path(args.root) / "results" / args.name / args.out
     weights = {int(p.stem.split("_")[1]): p for p in models.glob("gen_*.pt")}
     if not weights:
         raise FileNotFoundError(f"no gen_*.pt in {models}")
+    for generation in args.generations or ():
+        if generation not in weights:
+            raise FileNotFoundError(f"no gen_{generation:03d}.pt in {models}")
+    out.mkdir(parents=True, exist_ok=True)
     rows = bench.load_bench(args.bench)
     settings = {"sims": args.sims, "conversion_positions": args.conversion}
 
-    for generation in sorted(weights):
-        if generation % args.every and generation != max(weights):
+    for generation in args.generations or sorted(weights):
+        if not args.generations and generation % args.every and generation != max(weights):
             continue
         path = out / f"gen_{generation:03d}.json"
         if path.exists():
