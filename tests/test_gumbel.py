@@ -274,3 +274,40 @@ def test_raw_network_value_shapes_the_policy():
     _, down = run(pos, fixed_priors_evaluator(np.full(WIDTH, 1 / WIDTH), -0.9), 3, gumbel_scale=0)
     assert not np.allclose(up, down)
     assert up[0, [2, 3, 4]].sum() < down[0, [2, 3, 4]].sum()   # a good root value favours the unvisited columns
+
+
+def valued_evaluator(priors, root_value, child_value):
+    """Fixed priors everywhere; the value is root_value at the root and child_value(pos) below it."""
+    def evaluate(positions):
+        values = [root_value if pos.moves == 0 else child_value(pos) for pos in positions]
+        return np.tile(priors, (len(positions), 1)), np.array(values)
+    return evaluate
+
+
+def test_the_final_action_is_picked_among_the_most_visited_columns():
+    # columns 0 and 1 are searched and look bad; an unsearched column's mixed value looks better, but it was not visited
+    priors = arr(.5, .4, .02, .02, .02, .02, .02)
+    evaluator = valued_evaluator(priors, root_value=0.9, child_value=lambda pos: 1.0)
+    actions, policy = gumbel.run_gumbel([Position()], evaluator, 2, gumbel_scale=0.0, rng=np.random.default_rng(0))
+    assert actions[0] in (0, 1)
+    assert policy[0, 2] > policy[0, 0]  # the improved policy does lean to the unsearched columns
+
+
+def test_the_child_value_decides_between_equally_visited_columns():
+    # column 0 has the higher prior but its child is good for the opponent; column 1 is good for us
+    first, second = Position().play(0).key(), Position().play(1).key()
+    child = lambda pos: 0.8 if pos.key() == first else -0.8 if pos.key() == second else 0.0
+    evaluator = valued_evaluator(arr(.6, .4), root_value=0.0, child_value=child)
+    actions, policy = gumbel.run_gumbel([Position()], evaluator, 2, gumbel_scale=0.0, rng=np.random.default_rng(0))
+    assert actions[0] == 1
+    assert policy[0, 1] > policy[0, 0]
+
+
+def test_inner_nodes_get_their_own_network_value(monkeypatch):
+    seen = []
+    real = gumbel.interior_action
+    monkeypatch.setattr(gumbel, "interior_action",
+                        lambda prior, v_raw, *rest, **kw: (seen.append(v_raw), real(prior, v_raw, *rest, **kw))[1])
+    evaluator = valued_evaluator(arr(.4, .3, .3), root_value=0.9, child_value=lambda pos: 0.37)
+    gumbel.run_gumbel([Position()], evaluator, 30, gumbel_scale=0.0, rng=np.random.default_rng(0))
+    assert seen and set(seen) == {0.37}

@@ -289,3 +289,11 @@ def test_pool_plays_gumbel_games_with_the_options_it_is_given(pool):
     assert len(data.moves) == 3
     assert len(data.planes) == len(data.policy) == len(data.value) == sum(len(m) for m in data.moves)
     np.testing.assert_allclose(data.policy.sum(axis=1), 1.0, rtol=1e-6)
+
+
+def test_gumbel_options_reach_run_gumbel(monkeypatch):
+    seen = []
+    real = selfplay.run_gumbel
+    monkeypatch.setattr(selfplay, "run_gumbel", lambda *a, **kw: (seen.append(kw), real(*a, **kw))[1])
+    play(starts=["121212"], n_sims=8, search="gumbel", gumbel={"gumbel_scale": 0.0, "max_considered": 3})
+    assert seen and all(kw["gumbel_scale"] == 0.0 and kw["max_considered"] == 3 for kw in seen)
