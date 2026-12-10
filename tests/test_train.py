@@ -281,3 +281,39 @@ def test_evaluation_in_chunks_gives_the_same_answer_with_one_search_per_chunk(tm
     roots.clear()
     assert train.evaluate(model, rows, sims=6, chunk=2) == whole
     assert roots == [2, 2, 1]
+
+
+def test_gumbel_grading_has_the_same_shape_and_leaves_the_policy_half_alone(tmp_path):
+    torch.manual_seed(3)
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    plain, gumbel = train.evaluate(model, rows, sims=6), train.evaluate(model, rows, sims=6, search="gumbel")
+    assert gumbel.keys() == plain.keys() == {"policy", "search"}
+    assert gumbel["search"].keys() == plain["search"].keys() and len(plain["search"]) >= 2  # one entry per band
+    assert {b["n"] for b in gumbel["search"].values()} == {b["n"] for b in plain["search"].values()}
+    assert gumbel["policy"] == plain["policy"]
+
+
+def test_gumbel_grading_gives_the_same_answer_in_chunks_of_any_size(tmp_path):
+    torch.manual_seed(4)
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    whole = train.evaluate(model, rows, sims=6, chunk=500, search="gumbel")
+    assert train.evaluate(model, rows, sims=6, chunk=1, search="gumbel") == whole
+
+
+def test_grading_with_an_unknown_search_is_refused(tmp_path):
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    with pytest.raises(ValueError, match="search"):
+        train.evaluate(net.PolicyValueNet(filters=4, blocks=1), rows, sims=2, search="alphabeta")
+
+
+def test_gumbel_grading_adds_no_noise_unless_asked(tmp_path, monkeypatch):
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    seen = []
+    run_gumbel = train.run_gumbel
+    monkeypatch.setattr(train, "run_gumbel", lambda *a, **k: seen.append(k) or run_gumbel(*a, **k))
+    train.evaluate(model, rows, sims=2, search="gumbel")
+    train.evaluate(model, rows, sims=2, search="gumbel", gumbel={"gumbel_scale": 1.0, "max_considered": 3})
+    assert [k["gumbel_scale"] for k in seen] == [0.0, 1.0] and seen[1]["max_considered"] == 3
