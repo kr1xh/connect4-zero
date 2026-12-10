@@ -317,3 +317,37 @@ def test_gumbel_grading_adds_no_noise_unless_asked(tmp_path, monkeypatch):
     train.evaluate(model, rows, sims=2, search="gumbel")
     train.evaluate(model, rows, sims=2, search="gumbel", gumbel={"gumbel_scale": 1.0, "max_considered": 3})
     assert [k["gumbel_scale"] for k in seen] == [0.0, 1.0] and seen[1]["max_considered"] == 3
+
+
+def test_the_configured_search_plays_the_games(tmp_path, config, monkeypatch):
+    seen = []
+    play = selfplay.SelfPlayPool.play
+    monkeypatch.setattr(selfplay.SelfPlayPool, "play",
+                        lambda self, *a, **kw: seen.append(kw.get("search")) or play(self, *a, **kw))
+    train.run("t", 1, config, root=tmp_path)
+    train.run("g", 2, replace(config, search="gumbel"), root=tmp_path)
+    assert seen == ["puct", "gumbel", "gumbel"]
+    assert [m["generation"] for m in metrics(tmp_path, "g")] == [0, 1]
+    assert checkpoint(tmp_path, "g")["config"]["search"] == "gumbel"
+
+
+def test_an_unknown_search_is_refused_before_anything_is_written(tmp_path, config):
+    with pytest.raises(ValueError, match="search"):
+        train.run("bad", 1, replace(config, search="alphabeta"), root=tmp_path)
+    assert not (tmp_path / "models" / "bad").exists()
+
+
+def test_command_line_takes_the_search(tmp_path, config):
+    args = ["--name", "cli", "--root", str(tmp_path), "--bench", config.bench, "--workers", "1", "--games", "2",
+            "--sims", "2", "--steps", "1", "--batch-size", "4", "--eval-limit", "2", "--eval-sims", "2",
+            "--filters", "4", "--blocks", "1", "--search", "gumbel", "--generations", "1"]
+    train.main(args)
+    assert checkpoint(tmp_path, "cli")["config"]["search"] == "gumbel"
+
+
+def test_the_per_generation_grade_stays_puct_whatever_trains_the_net(tmp_path, config, monkeypatch):
+    graded = []
+    evaluate = train.evaluate
+    monkeypatch.setattr(train, "evaluate", lambda *a, **kw: graded.append(kw.get("search", "puct")) or evaluate(*a, **kw))
+    train.run("g", 1, replace(config, search="gumbel"), root=tmp_path)
+    assert graded == ["puct"]
