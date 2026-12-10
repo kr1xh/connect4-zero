@@ -204,3 +204,12 @@ def test_a_missing_generation_in_the_list_stops_before_anything_is_graded(run_di
     with pytest.raises(FileNotFoundError, match="gen_007"):
         run(run_dir, "--generations", "1", "7", "--out", "eval-more")
     assert not (run_dir / "results" / "t" / "eval-more").exists()
+
+
+def test_zero_conversion_positions_skips_the_playouts(run_dir):
+    run(run_dir, "--generations", "1", "--conversion", "0", "--out", "eval-no-play")
+    result = json.loads((run_dir / "results" / "t" / "eval-no-play" / "gen_001.json").read_text(encoding="utf-8"))
+    assert result["conversion_positions"] == 0
+    for agent in ("policy", "search"):
+        assert (result["conversion"][agent]["n_win"], result["conversion"][agent]["n_draw"]) == (0, 0)
+    assert all(band["n"] > 0 for band in result["accuracy"]["search"].values())  # accuracy is still graded
