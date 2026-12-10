@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from c4zero import bench, mcts, net, selfplay, train
+from c4zero import bench, net, selfplay, train
 from c4zero.game import WIDTH, Position
 
 TINY = train.Config(workers=1, games=4, sims=4, steps=2, batch_size=8, window=2, eval_limit=3, eval_sims=4,

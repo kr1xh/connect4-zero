@@ -28,3 +28,11 @@ c4zero = ["solver/*.cpp"]
 testpaths = ["tests"]
 pythonpath = ["."]  # the studies in experiments/ import from the repo root
 markers = ["slow: solver checks that take tens of seconds; CI runs them"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["bench", "web"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]  # real errors only: syntax, imports, undefined names
+ignore = ["E731"]  # tests bind small lambdas on purpose

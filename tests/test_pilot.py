@@ -50,7 +50,7 @@ def test_a_finished_config_is_not_trained_again(tmp_path, monkeypatch):
 def test_the_table_shows_the_primary_metric(tmp_path):
     results = run(tmp_path)
     results[0]["accuracy"]["search"] = {"4-9": {"value": 0.8}, "10-19": {"value": 0.9}}
-    line = next(l for l in pilot.table(results).splitlines() if l.startswith("| base"))
+    line = next(row for row in pilot.table(results).splitlines() if row.startswith("| base"))
     assert "85.0" in line and "80.0" in line and "90.0" in line
 
 
