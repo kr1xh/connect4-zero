@@ -1,6 +1,7 @@
 """Gumbel AlphaZero search pieces after Danihelka et al. 2022, checked against DeepMind's mctx.
 Pure helpers over per-node arrays of shape (7,): prior, q (side to move's view), visits and a legal mask,
 and run_gumbel, the batched root search built on them.
+visit_schedule follows the schedule in DeepMind's mctx (Apache-2.0), which the paper does not spell out.
 """
 import math
 

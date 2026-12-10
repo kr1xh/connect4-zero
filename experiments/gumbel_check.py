@@ -6,11 +6,13 @@ Prints one table (raw policy, then each search at each budget) and writes
 results/<name>/gumbel-check/gen_NNN.json. Gumbel runs without root noise. Always grades again.
 """
 import argparse
+import inspect
 import json
 import time
 from pathlib import Path
 
 from c4zero import bench, train
+from c4zero.gumbel import run_gumbel
 from experiments import baselines, learning_curve
 
 SEARCHES = ("puct", "gumbel")
@@ -54,8 +56,10 @@ def main(argv=None) -> None:
     model = learning_curve.load_model(models, weights)
     rows = bench.load_bench(args.bench)
     budgets = sorted(set(args.budgets))
+    defaults = inspect.signature(run_gumbel).parameters
     data = {"settings": {"generation": args.generation, "budgets": budgets, "chunk": args.chunk, "bench": str(args.bench),
-                         "gumbel_scale": 0.0}}
+                         "gumbel_scale": 0.0,
+                         **{k: defaults[k].default for k in ("c_visit", "c_scale", "max_considered")}}}
     for budget in budgets:
         for search in SEARCHES:
             start = time.perf_counter()

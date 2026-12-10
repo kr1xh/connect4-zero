@@ -29,7 +29,7 @@ from c4zero.net import NetEvaluator, PolicyValueNet
 @dataclass(frozen=True)
 class SelfPlayData:
     planes: np.ndarray  # (N, 2, 6, 7) float32
-    policy: np.ndarray  # (N, 7) float32, visit shares
+    policy: np.ndarray  # (N, 7) float32, visit shares (the improved policy with Gumbel)
     value: np.ndarray   # (N,) float32: 1 win, -1 loss, 0 draw, for the side to move
     moves: list[str]    # each game as a move string; examples are grouped game by game in this order
 

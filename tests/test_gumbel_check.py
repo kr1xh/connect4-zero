@@ -1,9 +1,11 @@
+import inspect
 import json
 
 import pytest
 import torch
 
 from c4zero import bench, net, train
+from c4zero.gumbel import run_gumbel
 from experiments import gumbel_check
 from test_bench_metrics import late_rows
 
@@ -39,8 +41,10 @@ def saved(root):
 def test_writes_the_settings_and_a_result_per_search_and_budget(run_dir, capsys):
     run(run_dir, "--budgets", "2", "1", "--chunk", "3")
     data = saved(run_dir)
+    defaults = inspect.signature(run_gumbel).parameters
     assert data["settings"] == {"generation": 7, "budgets": [1, 2], "chunk": 3, "bench": str(run_dir / "positions.tsv"),
-                                "gumbel_scale": 0.0}
+                                "gumbel_scale": 0.0,
+                                **{k: defaults[k].default for k in ("c_visit", "c_scale", "max_considered")}}
     assert set(data["policy"]) == {"30+"}
     for search in ("puct", "gumbel"):
         assert set(data[search]) == {"1", "2"}

@@ -71,7 +71,7 @@ class ReplayBuffer:
 
 def train_step(model: PolicyValueNet, optimizer: torch.optim.Optimizer, planes: np.ndarray, policy: np.ndarray,
                value: np.ndarray) -> tuple[float, float]:
-    """One optimizer step. Returns the policy loss (cross-entropy to the visit shares) and the value loss."""
+    """One optimizer step. Returns the policy loss (cross-entropy to the policy target) and the value loss."""
     model.train()
     logits, predicted = model(torch.from_numpy(planes))
     policy_loss = -(torch.from_numpy(policy) * F.log_softmax(logits, dim=1)).sum(dim=1).mean()
@@ -93,7 +93,7 @@ def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int, chunk: int
         raise ValueError(f"unknown search {search!r}")
     positions = [Position.from_moves(row.moves) for row in rows]
     evaluator = NetEvaluator(model)
-    rng = np.random.default_rng(0)  # unused: no root noise and temperature 0
+    rng = np.random.default_rng(0)  # only drawn from when gumbel_scale > 0, and shared across chunks
     policy, chosen = {}, {}
     for start in range(0, len(positions), chunk):
         batch = positions[start:start + chunk]
