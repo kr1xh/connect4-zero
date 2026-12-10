@@ -1,8 +1,11 @@
+import random
+
 import numpy as np
 import pytest
 
 from c4zero import gumbel
-from c4zero.game import WIDTH
+from c4zero.game import WIDTH, Position
+from c4zero.mcts import uniform_evaluator
 
 
 def arr(*head):
@@ -136,3 +139,138 @@ def test_interior_action_tie_goes_to_center():
     legal[3] = False
     prior = np.where(legal, 1 / 6, 0.0)
     assert gumbel.interior_action(prior, 0.0, np.zeros(WIDTH), no_visits, legal) == 2
+
+
+def fixed_priors_evaluator(priors, root_value=0.0):
+    """Same priors everywhere; the value is root_value on the empty board and 0 elsewhere."""
+    def evaluate(positions):
+        values = np.array([root_value if p.moves == 0 else 0.0 for p in positions])
+        return np.tile(np.asarray(priors, dtype=float), (len(positions), 1)), values
+    return evaluate
+
+
+def hashed_evaluator(positions):
+    """Distinct but reproducible priors and values per position."""
+    priors = np.array([np.random.default_rng(p.key() % 2**32).random(WIDTH) + 0.05 for p in positions])
+    values = np.array([np.random.default_rng(p.key() % 2**32 + 1).uniform(-1, 1) for p in positions])
+    return priors, values
+
+
+def spy_evaluator(batches, seen):
+    def evaluate(positions):
+        batches.append(len(positions))
+        seen.extend(positions)
+        return uniform_evaluator(positions)
+    return evaluate
+
+
+def run(roots, evaluator, n_sims, seed=0, **kw):
+    return gumbel.run_gumbel(roots, evaluator, n_sims, rng=np.random.default_rng(seed), **kw)
+
+
+def search(roots, evaluator, n_sims, seed=0, **kw):
+    return gumbel._search(roots, evaluator, n_sims, rng=np.random.default_rng(seed), **kw)
+
+
+def one_move_left(ply=41):
+    for seed in range(1000):
+        r, pos = random.Random(seed), Position()
+        while pos.moves < ply and not pos.is_terminal():
+            pos = pos.play(r.choice(pos.legal_moves()))
+        if pos.moves == ply and not pos.is_terminal():
+            return pos
+    raise AssertionError("no position found")
+
+
+FULL_COLUMN = Position.from_moves("111111")
+
+
+def test_run_gumbel_shapes_and_full_column():
+    assert not FULL_COLUMN.can_play(0) and not FULL_COLUMN.is_terminal()
+    roots = [Position(), FULL_COLUMN, Position.from_moves("4453")]
+    actions, policy = run(roots, hashed_evaluator, 20)
+    assert actions.shape == (3,) and actions.dtype == np.int64
+    assert policy.shape == (3, WIDTH) and policy.dtype == np.float64
+    assert policy.sum(axis=1) == pytest.approx(1)
+    assert all(root.can_play(int(a)) for root, a in zip(roots, actions))
+    assert policy[1, 0] == 0
+    for seed in range(40):
+        actions, policy = run([FULL_COLUMN] * 10, hashed_evaluator, 7, seed=seed)
+        assert (actions != 0).all() and (policy[:, 0] == 0).all()
+
+
+def test_run_gumbel_errors():
+    with pytest.raises(ValueError, match="raw policy"):
+        run([Position()], uniform_evaluator, 0)
+    won = Position.from_moves("1212121")
+    assert won.is_terminal()
+    with pytest.raises(ValueError, match="not finished"):
+        run([Position(), won], uniform_evaluator, 4)
+
+
+def test_budget_and_schedule():
+    (node,), _ = search([Position()], uniform_evaluator, 8, gumbel_scale=0)
+    assert node.N.sum() == 8
+    assert node.N.tolist() == [1, 1, 1, 2, 1, 1, 1]
+    (node,), _ = search([Position()], uniform_evaluator, 2, gumbel_scale=0)
+    assert node.N.tolist() == [0, 0, 1, 1, 0, 0, 0]
+    actions, _ = run([Position()], uniform_evaluator, 2, gumbel_scale=0)
+    assert actions[0] == 3
+
+
+def test_one_simulation_samples_the_prior():
+    priors = [0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.015625]
+    actions, _ = run([Position()] * 2000, fixed_priors_evaluator(priors), 1, seed=7)
+    freq = np.bincount(actions, minlength=WIDTH) / 2000
+    assert freq == pytest.approx(priors, abs=0.04)
+
+
+def test_noise_off_and_seeding():
+    roots = [Position(), Position.from_moves("4453"), Position.from_moves("112233")]
+    a0, p0 = run(roots, hashed_evaluator, 30, seed=0, gumbel_scale=0)
+    a1, p1 = run(roots, hashed_evaluator, 30, seed=1, gumbel_scale=0)
+    assert (a0 == a1).all() and p0 == pytest.approx(p1)
+    a2, p2 = run(roots, hashed_evaluator, 30, seed=5)
+    a3, p3 = run(roots, hashed_evaluator, 30, seed=5)
+    assert (a2 == a3).all() and (p2 == p3).all()
+
+
+def test_forced_win():
+    actions, policy = run([Position.from_moves("121212")], uniform_evaluator, 8, gumbel_scale=0)
+    assert actions[0] == 0
+    assert policy[0].argmax() == 0 and policy[0, 0] > 0.5
+
+
+def test_forced_block():
+    pos = Position.from_moves("12121")
+    actions, policy = run([pos], uniform_evaluator, 200, gumbel_scale=0)
+    assert actions[0] == 0
+    assert policy[0].argmax() == 0
+
+
+def test_batching_and_terminals_skipped():
+    batches, seen = [], []
+    run([Position()] * 3, spy_evaluator(batches, seen), 5)
+    assert batches == [3] * 6
+    batches, seen = [], []
+    run([one_move_left(), Position()], spy_evaluator(batches, seen), 4)
+    assert batches[0] == 2 and batches[1:] == [1, 1, 1, 1]
+    batches, seen = [], []
+    run([Position.from_moves("121212"), one_move_left(), Position()], spy_evaluator(batches, seen), 16)
+    assert not any(p.is_terminal() for p in seen)
+
+
+def test_interior_masking_and_visit_total():
+    (node,), _ = search([FULL_COLUMN], hashed_evaluator, 64)
+    assert node.N.sum() == 64 and node.N[0] == 0
+    # column 1 holds five stones: it fills up one ply down and must never be entered again
+    (node,), _ = search([Position.from_moves("11111")], hashed_evaluator, 200)
+    assert node.N.sum() == 200
+
+
+def test_raw_network_value_shapes_the_policy():
+    pos = [Position()]
+    _, up = run(pos, fixed_priors_evaluator(np.full(WIDTH, 1 / WIDTH), 0.9), 3, gumbel_scale=0)
+    _, down = run(pos, fixed_priors_evaluator(np.full(WIDTH, 1 / WIDTH), -0.9), 3, gumbel_scale=0)
+    assert not np.allclose(up, down)
+    assert up[0, [2, 3, 4]].sum() < down[0, [2, 3, 4]].sum()   # a good root value favours the unvisited columns
