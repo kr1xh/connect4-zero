@@ -306,3 +306,14 @@ def test_grading_with_an_unknown_search_is_refused(tmp_path):
     rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
     with pytest.raises(ValueError, match="search"):
         train.evaluate(net.PolicyValueNet(filters=4, blocks=1), rows, sims=2, search="alphabeta")
+
+
+def test_gumbel_grading_adds_no_noise_unless_asked(tmp_path, monkeypatch):
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    seen = []
+    run_gumbel = train.run_gumbel
+    monkeypatch.setattr(train, "run_gumbel", lambda *a, **k: seen.append(k) or run_gumbel(*a, **k))
+    train.evaluate(model, rows, sims=2, search="gumbel")
+    train.evaluate(model, rows, sims=2, search="gumbel", gumbel={"gumbel_scale": 1.0, "max_considered": 3})
+    assert [k["gumbel_scale"] for k in seen] == [0.0, 1.0] and seen[1]["max_considered"] == 3
