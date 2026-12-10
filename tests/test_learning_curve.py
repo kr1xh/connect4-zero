@@ -183,3 +183,24 @@ def test_conversion_leaves_out_the_opening_band(monkeypatch):
     monkeypatch.setattr(bench, "conversion", lambda agent, rows, *a: plies.extend(r.ply for r in rows))
     learning_curve.grade(net.PolicyValueNet(filters=4, blocks=1), outcome_rows(), sims=2, positions=2)
     assert plies and min(plies) >= bench.CONVERSION_MIN_PLY
+
+
+def test_named_generations_are_graded_into_their_own_folder_and_leave_the_default_results_alone(run_dir):
+    run(run_dir)
+    before = (run_dir / "results" / "t" / "eval" / "gen_003.json").read_text(encoding="utf-8")
+    run(run_dir, "--generations", "1", "3", "--every", "2", "--out", "eval-more", "--sims", "5")
+    assert evaluated(run_dir) == [f"gen_00{g}.json" for g in range(4)]
+    assert sorted(p.name for p in (run_dir / "results" / "t" / "eval-more").iterdir()) == ["gen_001.json", "gen_003.json"]
+    assert (run_dir / "results" / "t" / "eval" / "gen_003.json").read_text(encoding="utf-8") == before
+    assert json.loads((run_dir / "results" / "t" / "eval-more" / "gen_003.json").read_text(encoding="utf-8"))["sims"] == 5
+
+
+def test_a_named_generation_that_was_not_saved_is_an_error(run_dir):
+    with pytest.raises(FileNotFoundError, match="gen_007"):
+        run(run_dir, "--generations", "7")
+
+
+def test_a_missing_generation_in_the_list_stops_before_anything_is_graded(run_dir):
+    with pytest.raises(FileNotFoundError, match="gen_007"):
+        run(run_dir, "--generations", "1", "7", "--out", "eval-more")
+    assert not (run_dir / "results" / "t" / "eval-more").exists()

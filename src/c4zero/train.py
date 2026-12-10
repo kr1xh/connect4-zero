@@ -81,15 +81,21 @@ def train_step(model: PolicyValueNet, optimizer: torch.optim.Optimizer, planes: 
     return policy_loss.item(), value_loss.item()
 
 
-def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int) -> dict:
-    """Benchmark accuracy of the raw policy and of the search, every position searched in one batch."""
+def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int, chunk: int = 500) -> dict:
+    """Benchmark accuracy of the raw policy and of the search, `chunk` positions searched in one batch.
+
+    The trees of a batch are held in memory together, so a search of 1,000 simulations needs a smaller chunk.
+    """
     positions = [Position.from_moves(row.moves) for row in rows]
     evaluator = NetEvaluator(model)
-    priors, _ = evaluator(positions)
     rng = np.random.default_rng(0)  # unused: no root noise and temperature 0
-    visits = run_mcts(positions, evaluator, sims, rng=rng)
-    policy = {p.key(): max(p.legal_moves(), key=row.__getitem__) for p, row in zip(positions, priors)}
-    search = {p.key(): select_move(v, 0, rng) for p, v in zip(positions, visits)}
+    policy, search = {}, {}
+    for start in range(0, len(positions), chunk):
+        batch = positions[start:start + chunk]
+        priors, _ = evaluator(batch)
+        visits = run_mcts(batch, evaluator, sims, rng=rng)
+        policy.update({p.key(): max(p.legal_moves(), key=row.__getitem__) for p, row in zip(batch, priors)})
+        search.update({p.key(): select_move(v, 0, rng) for p, v in zip(batch, visits)})
     return {name: bench.accuracy(lambda p, c=choice: c[p.key()], rows)
             for name, choice in (("policy", policy), ("search", search))}
 
