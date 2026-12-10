@@ -161,3 +161,12 @@ def test_replot_without_the_baseline_results_fails(study):
     with pytest.raises(FileNotFoundError):
         study2.main(["--replot", "--name", "t", "--root", str(study), "--generations", "1", "2", "3", "--budgets", "10", "20",
                      "--conversion-budgets", "10"])
+
+
+def test_replot_survives_a_console_that_cannot_print_the_arrow(study, monkeypatch):
+    import io
+    import sys
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))  # the Windows console
+    study2.main(["--replot", "--name", "t", "--root", str(study), "--generations", "1", "2", "3", "--budgets", "10", "20",
+                 "--conversion-budgets", "10"])
+    assert "→" in (study / "REPORT.md").read_text(encoding="utf-8")

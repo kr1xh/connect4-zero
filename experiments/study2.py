@@ -190,7 +190,7 @@ def replot(root, name: str, generations, budgets, conversion_budgets) -> None:
               "conversion": conversion_table(data, generations[-1], conversion_budgets)}
     for kind, text in tables.items():
         baselines.update_report(root / "REPORT.md", text, *MARKERS[kind])
-        print(text)
+    print(f"wrote {root / 'docs' / 'figures' / 'search_vs_net.png'} and {len(tables)} tables in {root / 'REPORT.md'}")
 
 
 def main(argv=None) -> None:
