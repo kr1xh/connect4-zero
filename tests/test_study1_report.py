@@ -1,10 +1,8 @@
 import json
 
-import numpy as np
 import pytest
 
 from c4zero import bench
-from c4zero.game import WIDTH
 from experiments import baselines, learning_curve
 from test_baselines_study import result as baseline_result
 from test_baselines_study import write as write_baselines

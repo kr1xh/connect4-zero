@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from experiments import baselines, learning_curve, study2
+from experiments import learning_curve, study2
 
 BANDS = ("4-9", "10-19", "20-29", "30+")
 N = {"4-9": 500, "10-19": 1000, "20-29": 1000, "30+": 1000}
