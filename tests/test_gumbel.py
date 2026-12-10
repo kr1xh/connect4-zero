@@ -260,7 +260,7 @@ def test_batching_and_terminals_skipped():
     assert not any(p.is_terminal() for p in seen)
 
 
-def test_interior_masking_and_visit_total():
+def test_deep_search_finishes_with_the_expected_visit_total():  # a crash and termination check, not a masking proof
     (node,), _ = search([FULL_COLUMN], hashed_evaluator, 64)
     assert node.N.sum() == 64 and node.N[0] == 0
     # column 1 holds five stones: it fills up one ply down and must never be entered again

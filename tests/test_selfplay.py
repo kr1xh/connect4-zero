@@ -240,3 +240,52 @@ def test_workers_exit_when_the_main_process_is_killed(tmp_path):
         for pid in workers:
             if running(pid):
                 os.kill(pid, signal.SIGTERM)
+
+
+def same_data(a, b):
+    np.testing.assert_array_equal(a.planes, b.planes)
+    np.testing.assert_array_equal(a.policy, b.policy)
+    np.testing.assert_array_equal(a.value, b.value)
+    assert a.moves == b.moves
+
+
+def test_puct_named_explicitly_is_the_default_search():
+    same_data(play(n_games=3, **LONG_GAME_ARGS), play(n_games=3, search="puct", **LONG_GAME_ARGS))
+
+
+def test_gumbel_games_have_consistent_shapes_and_legal_endings():
+    data = play(n_games=6, n_sims=7, search="gumbel")
+    assert len(data.planes) == len(data.policy) == len(data.value) == sum(len(m) for m in data.moves)
+    assert data.planes.shape[1:] == (2, 6, 7) and data.policy.shape[1] == WIDTH
+    for moves in data.moves:
+        end = Position.from_moves(moves)  # raises on an illegal move
+        assert end.last_player_won() or end.is_draw()
+
+
+def test_gumbel_policy_rows_sum_to_one_and_skip_full_columns():
+    data = play(starts=["1111112"], n_sims=30, search="gumbel")
+    np.testing.assert_allclose(data.policy.sum(axis=1), 1.0, rtol=1e-6)
+    assert (data.policy[:, 0] == 0).all()
+
+
+def test_gumbel_search_plays_the_immediate_win_and_labels_it_plus_one():
+    data = play(starts=["121212"], n_sims=8, search="gumbel", gumbel={"gumbel_scale": 0.0})
+    assert data.moves == ["1212121"] and data.value.tolist() == [1.0]
+
+
+def test_gumbel_search_ignores_temperature_and_root_noise():
+    base = play(n_games=3, n_sims=8, search="gumbel", temperature_plies=0, dirichlet_alpha=None)
+    same_data(base, play(n_games=3, n_sims=8, search="gumbel", temperature_plies=10, dirichlet_alpha=1.0))
+
+
+def test_an_unknown_search_is_refused_before_any_work():
+    with pytest.raises(ValueError, match="search"):
+        play(search="alphabeta")
+
+
+def test_pool_plays_gumbel_games_with_the_options_it_is_given(pool):
+    data = pool.play(net.PolicyValueNet(filters=4, blocks=1), n_games=3, n_sims=4, seed=0,
+                     search="gumbel", gumbel={"max_considered": 4})
+    assert len(data.moves) == 3
+    assert len(data.planes) == len(data.policy) == len(data.value) == sum(len(m) for m in data.moves)
+    np.testing.assert_allclose(data.policy.sum(axis=1), 1.0, rtol=1e-6)

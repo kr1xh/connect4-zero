@@ -23,6 +23,7 @@ from torch.nn import functional as F
 
 from c4zero import bench, selfplay
 from c4zero.game import Position
+from c4zero.gumbel import run_gumbel
 from c4zero.mcts import run_mcts, select_move
 from c4zero.net import BLOCKS, FILTERS, NetEvaluator, PolicyValueNet
 
@@ -81,23 +82,31 @@ def train_step(model: PolicyValueNet, optimizer: torch.optim.Optimizer, planes: 
     return policy_loss.item(), value_loss.item()
 
 
-def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int, chunk: int = 500) -> dict:
+def evaluate(model: PolicyValueNet, rows: list[bench.Row], sims: int, chunk: int = 500, search: str = "puct",
+             gumbel: dict | None = None) -> dict:
     """Benchmark accuracy of the raw policy and of the search, `chunk` positions searched in one batch.
 
     The trees of a batch are held in memory together, so a search of 1,000 simulations needs a smaller chunk.
+    `search="gumbel"` grades `run_gumbel` instead, without root noise unless `gumbel` sets `gumbel_scale`.
     """
+    if search not in ("puct", "gumbel"):
+        raise ValueError(f"unknown search {search!r}")
     positions = [Position.from_moves(row.moves) for row in rows]
     evaluator = NetEvaluator(model)
     rng = np.random.default_rng(0)  # unused: no root noise and temperature 0
-    policy, search = {}, {}
+    policy, chosen = {}, {}
     for start in range(0, len(positions), chunk):
         batch = positions[start:start + chunk]
         priors, _ = evaluator(batch)
-        visits = run_mcts(batch, evaluator, sims, rng=rng)
         policy.update({p.key(): max(p.legal_moves(), key=row.__getitem__) for p, row in zip(batch, priors)})
-        search.update({p.key(): select_move(v, 0, rng) for p, v in zip(batch, visits)})
+        if search == "gumbel":
+            actions, _ = run_gumbel(batch, evaluator, sims, rng=rng, **{"gumbel_scale": 0.0, **(gumbel or {})})
+            chosen.update({p.key(): int(a) for p, a in zip(batch, actions)})
+        else:
+            visits = run_mcts(batch, evaluator, sims, rng=rng)
+            chosen.update({p.key(): select_move(v, 0, rng) for p, v in zip(batch, visits)})
     return {name: bench.accuracy(lambda p, c=choice: c[p.key()], rows)
-            for name, choice in (("policy", policy), ("search", search))}
+            for name, choice in (("policy", policy), ("search", chosen))}
 
 
 def _replace(path: Path, write) -> None:
