@@ -33,6 +33,7 @@ class Config:
     workers: int = 3
     games: int = 192          # per generation
     sims: int = 50
+    search: str = "puct"     # self-play search: puct or gumbel
     steps: int = 100          # training steps per generation
     batch_size: int = 256
     window: int = 5           # generations kept in the replay buffer
@@ -141,6 +142,8 @@ def _drop_unfinished(metrics: Path, generations: int) -> None:
 
 def run(name: str, generations: int, config: Config = Config(), root: str | Path = ".") -> None:
     """Train until `generations` generations are done, resuming from the checkpoint if there is one."""
+    if config.search not in ("puct", "gumbel"):
+        raise ValueError(f"unknown search {config.search!r}")
     models = Path(root) / "models" / name
     metrics = Path(root) / "results" / f"{name}.jsonl"
     models.mkdir(parents=True, exist_ok=True)
@@ -169,7 +172,8 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
             if config.minutes and counters["selfplay_seconds"] + counters["train_seconds"] >= 60 * config.minutes:
                 break
             start = time.perf_counter()
-            data = pool.play(model, config.games, config.sims, seed=config.seed * 1_000_000 + generation)
+            data = pool.play(model, config.games, config.sims, seed=config.seed * 1_000_000 + generation,
+                             search=config.search)
             played = time.perf_counter()
             buffer.add(data)
             losses = np.mean([train_step(model, optimizer, *buffer.sample(config.batch_size, rng))
