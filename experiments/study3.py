@@ -57,8 +57,9 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--minutes", type=float, required=True, help="self-play and training time of each run")
     ap.add_argument("--root", default=".")
+    ap.add_argument("--workers", type=int, default=train.Config().workers, help="self-play processes")
     args = ap.parse_args(argv)
-    run(args.minutes, root=args.root)
+    run(args.minutes, root=args.root, config=replace(train.Config(), workers=args.workers))
     print("study3 finished", flush=True)
 
 
