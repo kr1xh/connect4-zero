@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import ctypes
 import os
+import sys
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, fields
@@ -26,6 +28,15 @@ from c4zero.game import Position
 from c4zero.gumbel import run_gumbel
 from c4zero.mcts import run_mcts, select_move
 from c4zero.net import BLOCKS, FILTERS, NetEvaluator, PolicyValueNet
+
+
+def clock() -> float:
+    """Seconds the machine has been awake. time.perf_counter also counts sleep, which would end a timed run early."""
+    if sys.platform == "win32":
+        ticks = ctypes.c_ulonglong()
+        ctypes.windll.kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks))
+        return ticks.value / 1e7
+    return time.monotonic()  # shortcut: CLOCK_MONOTONIC skips suspend on Linux only; fine until a Mac runs this
 
 
 @dataclass(frozen=True)
@@ -171,14 +182,14 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
         for generation in range(counters["generation"], generations):
             if config.minutes and counters["selfplay_seconds"] + counters["train_seconds"] >= 60 * config.minutes:
                 break
-            start = time.perf_counter()
+            start = clock()
             data = pool.play(model, config.games, config.sims, seed=config.seed * 1_000_000 + generation,
                              search=config.search)
-            played = time.perf_counter()
+            played = clock()
             buffer.add(data)
             losses = np.mean([train_step(model, optimizer, *buffer.sample(config.batch_size, rng))
                               for _ in range(config.steps)], axis=0)
-            trained = time.perf_counter()
+            trained = clock()
             counters = {
                 "generation": generation + 1,
                 "games": counters["games"] + len(data.moves),
@@ -200,7 +211,7 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
                 "counters": counters, "config": asdict(config)})
             shares = "  ".join(f"{band} {a['value']:.0%}" for band, a in line["accuracy"]["search"].items())
             print(f"generation {generation}: {counters['games']} games, loss {losses[0]:.3f}/{losses[1]:.3f}, "
-                  f"{time.perf_counter() - start:.0f} s, search value accuracy {shares}", flush=True)
+                  f"{clock() - start:.0f} s, search value accuracy {shares}", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:

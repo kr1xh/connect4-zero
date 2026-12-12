@@ -351,3 +351,19 @@ def test_the_per_generation_grade_stays_puct_whatever_trains_the_net(tmp_path, c
     monkeypatch.setattr(train, "evaluate", lambda *a, **kw: graded.append(kw.get("search", "puct")) or evaluate(*a, **kw))
     train.run("g", 1, replace(config, search="gumbel"), root=tmp_path)
     assert graded == ["puct"]
+
+
+def test_the_awake_clock_runs_in_seconds_and_follows_real_time():
+    import time
+    before, wall = train.clock(), time.perf_counter()
+    time.sleep(0.3)
+    awake, elapsed = train.clock() - before, time.perf_counter() - wall
+    assert 0.25 < awake < 0.6 and abs(awake - elapsed) < 0.1
+
+
+def test_the_time_counters_and_the_budget_read_the_awake_clock(tmp_path, config, monkeypatch):
+    ticks = iter(range(0, 10_000, 100))  # every reading of the clock is 100 s after the last
+    monkeypatch.setattr(train, "clock", lambda: next(ticks))
+    train.run("t", 3, replace(config, minutes=4.0), root=tmp_path)  # 240 s: 200 s after one generation, so two run
+    counters = checkpoint(tmp_path)["counters"]
+    assert counters["generation"] == 2 and counters["selfplay_seconds"] == 200 and counters["train_seconds"] == 200
