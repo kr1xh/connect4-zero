@@ -96,3 +96,11 @@ def test_a_run_that_stopped_before_its_first_generation_is_started_again(tmp_pat
     (tmp_path / "models" / "s3-puct-2").mkdir(parents=True)  # train.run makes the folder first
     study3.run(30, runs=[("puct", 2)], root=tmp_path)
     assert [t["name"] for t in trained] == ["s3-puct-2"]
+
+
+def test_the_command_line_sets_the_number_of_self_play_workers(monkeypatch):
+    seen = []
+    monkeypatch.setattr(study3, "run", lambda minutes, **kw: seen.append((minutes, kw["config"].workers)))
+    study3.main(["--minutes", "30"])
+    study3.main(["--minutes", "30", "--workers", "6"])
+    assert seen == [(30, train.Config().workers), (30, 6)]
