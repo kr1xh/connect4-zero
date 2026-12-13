@@ -6,7 +6,7 @@ Connect Four is solved, so there is no need to guess how strong the agent is. A 
 
 The network is PyTorch. Self-play, the tree search, the solver and the measurement are written here.
 
-**Status:** v0.2.0: the game, the solver, the benchmark, tree search, the three baselines, the network and the self-play training loop. The main training run is done: Study 1 in [REPORT.md](REPORT.md) shows its learning curve and how the trained agent compares with the baselines, and Study 2 shows how much search adds to the raw policy. The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues). Measured results, starting with the baselines, are in [REPORT.md](REPORT.md).
+**Status:** v0.3.0: the game, the solver, the benchmark, tree search, the three baselines, the network, the self-play training loop and four studies. [REPORT.md](REPORT.md) has the baselines (section 0), the learning curve of the main run (1), how much search adds to the raw policy (2), Gumbel against PUCT self-play at small budgets (3) and where the value head is wrong (4). The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues).
 
 ## Setup
 
@@ -25,6 +25,18 @@ python -m c4zero.train --name main --generations 100
 ```
 
 `--generations` is the total to reach. The same command resumes a stopped run from `models/main/checkpoint.pt`; each generation's results are a line in `results/main.jsonl`.
+
+## Studies
+
+Each study writes its figure and tables into [REPORT.md](REPORT.md). Most take hours on a 4-core laptop CPU; add `--replot` to a study's command to redraw its figure and tables from the saved results.
+
+```bash
+python -m experiments.baselines                           # section 0, under an hour
+python -m experiments.study1 --name main --minutes 320    # section 1, trains the main run and grades it
+python -m experiments.study2 --name main                  # section 2, grades three checkpoints at several search budgets
+python -m experiments.study3 --minutes 40 --workers 4     # section 3, eight nets of 40 minutes each
+python -m experiments.study4 --name main                  # section 4, seconds, needs the main run's weights
+```
 
 ## Benchmark
 
