@@ -281,3 +281,89 @@ def test_evaluation_in_chunks_gives_the_same_answer_with_one_search_per_chunk(tm
     roots.clear()
     assert train.evaluate(model, rows, sims=6, chunk=2) == whole
     assert roots == [2, 2, 1]
+
+
+def test_gumbel_grading_has_the_same_shape_and_leaves_the_policy_half_alone(tmp_path):
+    torch.manual_seed(3)
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    plain, gumbel = train.evaluate(model, rows, sims=6), train.evaluate(model, rows, sims=6, search="gumbel")
+    assert gumbel.keys() == plain.keys() == {"policy", "search"}
+    assert gumbel["search"].keys() == plain["search"].keys() and len(plain["search"]) >= 2  # one entry per band
+    assert {b["n"] for b in gumbel["search"].values()} == {b["n"] for b in plain["search"].values()}
+    assert gumbel["policy"] == plain["policy"]
+
+
+def test_gumbel_grading_gives_the_same_answer_in_chunks_of_any_size(tmp_path):
+    torch.manual_seed(4)
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    whole = train.evaluate(model, rows, sims=6, chunk=500, search="gumbel")
+    assert train.evaluate(model, rows, sims=6, chunk=1, search="gumbel") == whole
+
+
+def test_grading_with_an_unknown_search_is_refused(tmp_path):
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    with pytest.raises(ValueError, match="search"):
+        train.evaluate(net.PolicyValueNet(filters=4, blocks=1), rows, sims=2, search="alphabeta")
+
+
+def test_gumbel_grading_adds_no_noise_unless_asked(tmp_path, monkeypatch):
+    model = net.PolicyValueNet(filters=4, blocks=1)
+    rows = bench.load_bench(small_bench(tmp_path / "positions.tsv"))
+    seen = []
+    run_gumbel = train.run_gumbel
+    monkeypatch.setattr(train, "run_gumbel", lambda *a, **k: seen.append(k) or run_gumbel(*a, **k))
+    train.evaluate(model, rows, sims=2, search="gumbel")
+    train.evaluate(model, rows, sims=2, search="gumbel", gumbel={"gumbel_scale": 1.0, "max_considered": 3})
+    assert [k["gumbel_scale"] for k in seen] == [0.0, 1.0] and seen[1]["max_considered"] == 3
+
+
+def test_the_configured_search_plays_the_games(tmp_path, config, monkeypatch):
+    seen = []
+    play = selfplay.SelfPlayPool.play
+    monkeypatch.setattr(selfplay.SelfPlayPool, "play",
+                        lambda self, *a, **kw: seen.append(kw.get("search")) or play(self, *a, **kw))
+    train.run("t", 1, config, root=tmp_path)
+    train.run("g", 2, replace(config, search="gumbel"), root=tmp_path)
+    assert seen == ["puct", "gumbel", "gumbel"]
+    assert [m["generation"] for m in metrics(tmp_path, "g")] == [0, 1]
+    assert checkpoint(tmp_path, "g")["config"]["search"] == "gumbel"
+
+
+def test_an_unknown_search_is_refused_before_anything_is_written(tmp_path, config):
+    with pytest.raises(ValueError, match="search"):
+        train.run("bad", 1, replace(config, search="alphabeta"), root=tmp_path)
+    assert not (tmp_path / "models" / "bad").exists()
+
+
+def test_command_line_takes_the_search(tmp_path, config):
+    args = ["--name", "cli", "--root", str(tmp_path), "--bench", config.bench, "--workers", "1", "--games", "2",
+            "--sims", "2", "--steps", "1", "--batch-size", "4", "--eval-limit", "2", "--eval-sims", "2",
+            "--filters", "4", "--blocks", "1", "--search", "gumbel", "--generations", "1"]
+    train.main(args)
+    assert checkpoint(tmp_path, "cli")["config"]["search"] == "gumbel"
+
+
+def test_the_per_generation_grade_stays_puct_whatever_trains_the_net(tmp_path, config, monkeypatch):
+    graded = []
+    evaluate = train.evaluate
+    monkeypatch.setattr(train, "evaluate", lambda *a, **kw: graded.append(kw.get("search", "puct")) or evaluate(*a, **kw))
+    train.run("g", 1, replace(config, search="gumbel"), root=tmp_path)
+    assert graded == ["puct"]
+
+
+def test_the_awake_clock_runs_in_seconds_and_follows_real_time():
+    import time
+    before, wall = train.clock(), time.perf_counter()
+    time.sleep(0.3)
+    awake, elapsed = train.clock() - before, time.perf_counter() - wall
+    assert 0.25 < awake < 0.6 and abs(awake - elapsed) < 0.1
+
+
+def test_the_time_counters_and_the_budget_read_the_awake_clock(tmp_path, config, monkeypatch):
+    ticks = iter(range(0, 10_000, 100))  # every reading of the clock is 100 s after the last
+    monkeypatch.setattr(train, "clock", lambda: next(ticks))
+    train.run("t", 3, replace(config, minutes=4.0), root=tmp_path)  # 240 s: 200 s after one generation, so two run
+    counters = checkpoint(tmp_path)["counters"]
+    assert counters["generation"] == 2 and counters["selfplay_seconds"] == 200 and counters["train_seconds"] == 200
