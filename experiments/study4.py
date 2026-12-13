@@ -64,7 +64,7 @@ def make_record(row: bench.Row, value: float) -> dict:
     truth = bench._outcome(bench._best(row))
     error = abs(value - truth)
     return {"band": bench.band_of(row.ply), "tags": tags(row), "value": float(value), "truth": truth,
-            "error": float(error), "miss": bool(error >= MISS), "score": bench._best(row)}
+            "error": float(error), "miss": bool(error >= MISS), "score": bench._best(row), "ply": row.ply}
 
 
 def evaluate(model, rows: list[bench.Row]) -> list[dict]:
@@ -127,14 +127,25 @@ def outcome_table(by_generation: dict[int, list[dict]]) -> str:
 
 
 def pattern_table(records: list[dict]) -> str:
+    """Per tag: the outcome mix of its rows, its miss rate, the rate that mix alone would give, and two verdicts."""
     overall = stats(records)
-    words = {"untested": f"n < {MIN_CELL}", "n/a": "–"}
-    lines = [["All rows", str(overall["n"]), _mse(overall), _share(overall), "–"]]
-    for tag in TAGS:
-        cell = stats([r for r in records if tag in r["tags"]])
-        said = verdict(cell, overall)
-        lines.append([tag, str(cell["n"]), _mse(cell), _share(cell), words.get(said, said)])
-    return _table(["Pattern", "Rows", "MSE", "Confident misses %", "Against all"], lines)
+    rate = {1: stats([r for r in records if r["truth"] == 1])["miss"] or 0.0, 0: 0.0,
+            -1: stats([r for r in records if r["truth"] == -1])["miss"] or 0.0}
+    words = {"untested": f"n < {MIN_CELL}", "n/a": "–", "": "level"}
+
+    def row(name: str, chosen: list[dict], judged: bool) -> list[str]:
+        cell = stats(chosen)
+        if not chosen:
+            return [name, "0", "–", "–", "–", "–", "–", words["untested"], words["untested"]]
+        expected = float(np.mean([rate[r["truth"]] for r in chosen]))
+        won, lost = (100 * sum(r["truth"] == t for r in chosen) / len(chosen) for t in (1, -1))
+        said = [verdict(cell, overall), verdict(cell, {"miss": expected})] if judged else ["n/a", "n/a"]
+        return [name, str(cell["n"]), f"{won:.1f}", f"{lost:.1f}", _mse(cell), _share(cell), f"{100 * expected:.1f}",
+                *(words.get(v, v) for v in said)]
+
+    lines = [row("All rows", records, False)] + [row(tag, [r for r in records if tag in r["tags"]], True) for tag in TAGS]
+    return _table(["Pattern", "Rows", "Won %", "Lost %", "MSE", "Confident misses %", "Expected from outcome mix %",
+                   "Against all", "Against expected"], lines)
 
 
 def cross_table(records: list[dict]) -> str:
@@ -150,20 +161,35 @@ def cross_table(records: list[dict]) -> str:
 
 
 def speed_table(records: list[dict]) -> str:
-    """Mean value of fast and slow wins (and losses) in one band: fast is above the median |score|, slow below."""
+    """Mean value of fast minus slow wins (and losses), compared inside one ply.
+
+    A solver score is 22 minus the winner's stone count at the end, so its size tells the move number at which
+    the game ends, not the moves left. Inside one ply a larger score is a faster end. Fast is above the median
+    size of the score in that ply, slow is below; plies are weighted by nf*ns/(nf+ns); plies with under 2 rows
+    on a side are skipped.
+    """
     lines = []
     for name, truth in (("win", 1), ("loss", -1)):
         for band, label in baselines.BAND_NAMES.items():
+            diffs, weights, variances, n_fast, n_slow = [], [], [], 0, 0
             chosen = [r for r in records if r["truth"] == truth and r["band"] == band]
-            if not chosen:
-                continue
-            median = float(np.median([abs(r["score"]) for r in chosen]))
-            fast = [r["value"] for r in chosen if abs(r["score"]) > median]
-            slow = [r["value"] for r in chosen if abs(r["score"]) < median]
-            if fast and slow:
-                lines.append([name, label, str(len(fast)), str(len(slow)), f"{np.mean(fast):.3f}", f"{np.mean(slow):.3f}",
-                              f"{np.mean(fast) - np.mean(slow):.3f}"])
-    return _table(["Outcome", "Band", "Fast n", "Slow n", "Mean value, fast", "Mean value, slow", "Difference"], lines)
+            for ply in sorted({r["ply"] for r in chosen}):
+                here = [r for r in chosen if r["ply"] == ply]
+                median = float(np.median([abs(r["score"]) for r in here]))
+                fast = [r["value"] for r in here if abs(r["score"]) > median]
+                slow = [r["value"] for r in here if abs(r["score"]) < median]
+                if len(fast) < 2 or len(slow) < 2:
+                    continue
+                diffs.append(np.mean(fast) - np.mean(slow))
+                weights.append(len(fast) * len(slow) / (len(fast) + len(slow)))
+                variances.append(np.var(fast, ddof=1) / len(fast) + np.var(slow, ddof=1) / len(slow))
+                n_fast += len(fast)
+                n_slow += len(slow)
+            if diffs:
+                w = np.array(weights)
+                error = float(np.sqrt((w ** 2 * np.array(variances)).sum()) / w.sum())
+                lines.append([name, label, str(n_fast), str(n_slow), f"{np.average(diffs, weights=w):.3f} ± {error:.3f}"])
+    return _table(["Outcome", "Band", "Fast n", "Slow n", "Difference, fast minus slow"], lines)
 
 
 def _style(ax) -> None:

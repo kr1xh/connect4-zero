@@ -108,9 +108,9 @@ def test_every_tag_occurs_somewhere_in_the_benchmark(name):
     assert any(name in study4.tags(row) for row in rows)
 
 
-def record(band="10-19", value=0.0, truth=0, tags=("no threat",), score=0):
+def record(band="10-19", value=0.0, truth=0, tags=("no threat",), score=0, ply=15):
     return {"band": band, "tags": list(tags), "value": value, "truth": truth, "error": abs(value - truth),
-            "miss": abs(value - truth) >= 1.0, "score": score}
+            "miss": abs(value - truth) >= 1.0, "score": score, "ply": ply}
 
 
 def test_stats_gives_the_mean_squared_error_and_the_miss_share():
@@ -184,37 +184,12 @@ def pattern_records():
     return misses + fine + quiet_miss + quiet
 
 
-def test_pattern_table_gives_rows_mse_miss_share_and_the_verdict():
-    lines = study4.pattern_table(pattern_records()).splitlines()
-    assert lines[0] == "| Pattern | Rows | MSE | Confident misses % | Against all |"
-    by_name = {line.split(" | ")[0].lstrip("| "): line for line in lines[2:]}
-    assert by_name["All rows"] == "| All rows | 75 | 0.600 | 26.7 | – |"
-    assert by_name["must block"] == "| must block | 30 | 1.125 | 50.0 | higher |"
-    assert by_name["no threat"] == "| no threat | 45 | 0.250 | 11.1 | lower |"
-    assert by_name["immediate win"] == "| immediate win | 0 | – | – | n < 30 |"
-    assert [line.split(" | ")[0].lstrip("| ") for line in lines[2:]] == ["All rows", *study4.TAGS]
-
-
 def test_cross_table_shows_the_rate_and_the_row_count_per_band():
     lines = study4.cross_table(pattern_records()).splitlines()
     assert lines[0] == "| Pattern | 4–9 | 10–19 | 20–29 | 30+ |"
     by_name = {line.split(" | ")[0].lstrip("| "): line for line in lines[2:]}
     assert by_name["must block"] == "| must block | – (0) | 50.0 (30) | – (0) | – (0) |"
     assert by_name["no threat"] == "| no threat | – (5) | 10.0 (40) | – (0) | – (0) |"
-
-
-def test_speed_table_splits_each_outcome_and_band_at_the_median_speed():
-    wins = [record("20-29", v, 1, score=s) for v, s in [(0.9, 4), (0.9, 5), (0.5, 1), (0.7, 2), (0.0, 3)]]
-    lines = study4.speed_table(wins).splitlines()
-    assert lines[0] == "| Outcome | Band | Fast n | Slow n | Mean value, fast | Mean value, slow | Difference |"
-    assert lines[2:] == ["| win | 20–29 | 2 | 2 | 0.900 | 0.600 | 0.300 |"]
-
-
-def test_speed_table_uses_the_size_of_a_loss_score_and_skips_empty_groups():
-    losses = [record("30+", v, -1, score=s) for v, s in [(-0.9, -5), (-0.8, -4), (-0.2, -1), (-0.4, -2), (0.0, -3)]]
-    losses += [record("10-19", -0.5, -1, score=-2)]
-    lines = study4.speed_table(losses).splitlines()
-    assert lines[2:] == ["| loss | 30+ | 2 | 2 | -0.850 | -0.300 | -0.550 |"]
 
 
 REPORT = "\n".join(f"text {kind}\n<!-- study4-{kind}:begin -->\nold\n<!-- study4-{kind}:end -->\nafter {kind}"
@@ -273,3 +248,73 @@ def test_outcome_table_splits_by_the_true_outcome_and_never_calls_a_draw_a_miss(
     assert lines[0] == "| Checkpoint | Won | Drawn | Lost |"
     assert lines[2] == "| Generation 25 | 1.125 / 50.0 | 0.250 / – | 2.250 / 100.0 |"
     assert study4.outcome_table({25: []}).splitlines()[2] == "| Generation 25 | – | – | – |"
+
+
+def mixed_records():
+    """100 won rows (10 misses) and 100 lost rows (40 misses); the 60 'must block' rows are all lost, 24 of them misses."""
+    won = [record(value=-0.4, truth=1) for _ in range(10)] + [record(value=1.0, truth=1) for _ in range(90)]
+    block = [record(value=0.4, truth=-1, tags=("must block",)) for _ in range(24)] + \
+        [record(value=-1.0, truth=-1, tags=("must block",)) for _ in range(36)]
+    quiet_lost = [record(value=0.4, truth=-1) for _ in range(16)] + [record(value=-1.0, truth=-1) for _ in range(24)]
+    return won + block + quiet_lost
+
+
+def test_pattern_table_shows_the_outcome_mix_and_the_rate_that_mix_alone_would_give():
+    lines = study4.pattern_table(mixed_records()).splitlines()
+    assert lines[0] == ("| Pattern | Rows | Won % | Lost % | MSE | Confident misses % | Expected from outcome mix % "
+                        "| Against all | Against expected |")
+    by_name = {line.split(" | ")[0].lstrip("| "): line for line in lines[2:]}
+    assert by_name["All rows"] == "| All rows | 200 | 50.0 | 50.0 | 0.490 | 25.0 | 25.0 | – | – |"
+    # all lost, so more misses than overall, but exactly the rate lost positions have anyway
+    assert by_name["must block"] == "| must block | 60 | 0.0 | 100.0 | 0.784 | 40.0 | 40.0 | higher | level |"
+    assert by_name["no threat"] == "| no threat | 140 | 71.4 | 28.6 | 0.364 | 18.6 | 18.6 | level | level |"
+    assert by_name["immediate win"] == "| immediate win | 0 | – | – | – | – | – | n < 30 | n < 30 |"
+    assert [line.split(" | ")[0].lstrip("| ") for line in lines[2:]] == ["All rows", *study4.TAGS]
+
+
+def test_a_tag_worse_than_its_outcome_mix_is_called_higher_against_expected():
+    rows = mixed_records() + [record(value=0.4, truth=-1, tags=("opponent odd threat",)) for _ in range(40)]
+    by_name = {line.split(" | ")[0].lstrip("| "): line for line in study4.pattern_table(rows).splitlines()}
+    assert by_name["opponent odd threat"] == "| opponent odd threat | 40 | 0.0 | 100.0 | 1.960 | 100.0 | 57.1 | higher | higher |"
+
+
+def test_speed_table_splits_within_one_ply_at_the_median_size_of_the_score():
+    wins = [record("20-29", v, 1, score=s, ply=25) for v, s in [(0.9, 4), (0.9, 5), (0.5, 1), (0.7, 2), (0.0, 3)]]
+    lines = study4.speed_table(wins).splitlines()
+    assert lines[0] == "| Outcome | Band | Fast n | Slow n | Difference, fast minus slow |"
+    assert lines[2:] == ["| win | 20–29 | 2 | 2 | 0.300 ± 0.100 |"]
+
+
+def test_speed_table_does_not_compare_scores_across_plies():
+    early = [record("20-29", v, 1, score=s, ply=21) for v, s in [(0.9, 9), (0.9, 9), (0.8, 8), (0.8, 8)]]
+    late = [record("20-29", v, 1, score=s, ply=22) for v, s in [(0.5, 2), (0.5, 2), (0.4, 1), (0.4, 1)]]
+    assert study4.speed_table(early + late).splitlines()[2:] == ["| win | 20–29 | 4 | 4 | 0.100 ± 0.000 |"]
+
+
+def test_speed_table_weights_plies_by_how_many_rows_they_compare():
+    one = [record("20-29", v, 1, score=s, ply=21) for v, s in [(0.9, 5), (0.9, 4), (0.5, 1), (0.5, 2)]]
+    two = [record("20-29", v, 1, score=s, ply=22) for v, s in [(0.6, 7), (0.6, 8), (0.6, 9), (0.6, 10), (0.5, 1), (0.5, 2), (0.5, 3), (0.5, 4)]]
+    assert study4.speed_table(one + two).splitlines()[2:] == ["| win | 20–29 | 6 | 6 | 0.200 ± 0.000 |"]
+
+
+def test_speed_table_uses_the_size_of_a_loss_score_and_skips_thin_plies():
+    losses = [record("30+", v, -1, score=s, ply=35) for v, s in [(-0.9, -5), (-0.8, -4), (-0.2, -1), (-0.4, -2), (0.0, -3)]]
+    losses += [record("10-19", -0.5, -1, score=-2, ply=12)]
+    losses += [record("30+", v, -1, score=s, ply=36) for v, s in [(-0.1, -5), (-0.3, -1), (-0.3, -2)]]  # one fast row
+    lines = study4.speed_table(losses).splitlines()
+    assert lines[2:] == ["| loss | 30+ | 2 | 2 | -0.550 ± 0.112 |"]
+
+
+def test_drawn_rows_have_an_expected_miss_rate_of_zero():
+    rows = [record(value=-0.4, truth=1) for _ in range(10)] + [record(value=1.0, truth=1) for _ in range(90)]
+    rows += [record(value=0.0, truth=0, tags=("must block",)) for _ in range(100)]
+    by_name = {line.split(" | ")[0].lstrip("| "): line for line in study4.pattern_table(rows).splitlines()}
+    assert by_name["must block"] == "| must block | 100 | 0.0 | 0.0 | 0.000 | 0.0 | 0.0 | lower | – |"
+
+
+def test_speed_standard_error_weights_each_plys_variance_by_its_weight():
+    one = [record("20-29", v, 1, score=s, ply=21) for v, s in [(0.9, 5), (0.7, 4), (0.5, 1), (0.5, 2)]]
+    two = [record("20-29", v, 1, score=s, ply=22)
+           for v, s in [(0.9, 7), (0.7, 8), (0.9, 9), (0.7, 10), (0.5, 1), (0.5, 2), (0.5, 3), (0.5, 4)]]
+    # weights 1 and 2; variances 0.01 and 0.01/3: sqrt(1 * 0.01 + 4 * 0.01 / 3) / 3
+    assert study4.speed_table(one + two).splitlines()[2:] == ["| win | 20–29 | 6 | 6 | 0.300 ± 0.051 |"]
