@@ -7,16 +7,21 @@ the solver's outcome (win 1, draw 0, loss -1 for the side to move). A confident 
 least 1.0. Positions are tagged with threat patterns from the board; rows are numbered 1-6 from the
 bottom and odd means 1, 3 and 5. Writes docs/figures/study4.png and fills the study4 blocks of REPORT.md.
 """
+import argparse
+from pathlib import Path
+
 import numpy as np
 
 from c4zero import bench
-from experiments import baselines
+from experiments import baselines, learning_curve
 from c4zero.game import HEIGHT, WIDTH, Position, _aligned
 from c4zero.net import NetEvaluator
 
 _H1 = HEIGHT + 1
 MISS = 1.0  # an error this large is a confident miss
 MIN_CELL = 30  # fewer rows than this are shown and not tested
+GENERATIONS = (25, 232, 463)  # the checkpoints of study 2
+KINDS = ("bands", "patterns", "cross", "speed")
 TAGS = ("immediate win", "must block", "mover odd threat", "mover even threat",
         "opponent odd threat", "opponent even threat", "no threat")
 
@@ -147,3 +152,97 @@ def speed_table(records: list[dict]) -> str:
                 lines.append([name, label, str(len(fast)), str(len(slow)), f"{np.mean(fast):.3f}", f"{np.mean(slow):.3f}",
                               f"{np.mean(fast) - np.mean(slow):.3f}"])
     return _table(["Outcome", "Band", "Fast n", "Slow n", "Mean value, fast", "Mean value, slow", "Difference"], lines)
+
+
+def _style(ax) -> None:
+    ax.set_facecolor(baselines.SURFACE)
+    ax.set_axisbelow(True)
+    ax.grid(True, color=baselines.GRID, linewidth=0.8)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(baselines.GRID)
+    ax.tick_params(colors=baselines.INK_2, labelsize=9)
+
+
+def plot(by_generation: dict[int, list[dict]], calibration: dict[int, list[dict]], path: Path) -> None:
+    """Misses by ply band, the reliability curve, and misses by threat pattern for the last checkpoint."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    fig, (left, middle, right) = plt.subplots(1, 3, figsize=(15, 5), facecolor=baselines.SURFACE,
+                                               gridspec_kw={"width_ratios": [1, 1, 1.25]})
+    for ax in (left, middle, right):
+        _style(ax)
+    colors = dict(zip(by_generation, baselines.COLORS))
+    bands = list(baselines.BAND_NAMES)
+    for generation, records in by_generation.items():
+        shares = [stats([r for r in records if r["band"] == b])["miss"] for b in bands]
+        points = [(i, 100 * s) for i, s in enumerate(shares) if s is not None]
+        left.plot(*zip(*points), color=colors[generation], linewidth=2, marker="o", markersize=4)
+        table = [row for row in calibration[generation] if row["n"]]
+        middle.plot([row["predicted"] for row in table], [row["outcome"] for row in table], color=colors[generation],
+                    linewidth=2, marker="o", markersize=4)
+    left.set_xticks(range(len(bands)), list(baselines.BAND_NAMES.values()))
+    left.set_xlabel("plies played", color=baselines.INK_2, fontsize=9)
+    left.set_ylabel("confident misses, % of positions", color=baselines.INK_2, fontsize=9)
+    left.set_title("By ply band", color=baselines.INK, fontsize=10, loc="left")
+    middle.plot([-1, 1], [-1, 1], color=baselines.INK_2, linewidth=1.3, linestyle=(0, (5, 3)))
+    middle.set_xlabel("mean predicted value", color=baselines.INK_2, fontsize=9)
+    middle.set_ylabel("mean true outcome", color=baselines.INK_2, fontsize=9)
+    middle.set_title("Reliability", color=baselines.INK, fontsize=10, loc="left")
+    last = list(by_generation)[-1]
+    records = by_generation[last]
+    overall = stats(records)
+    for i, tag in enumerate(TAGS):
+        cell = stats([r for r in records if tag in r["tags"]])
+        if cell["n"]:
+            right.plot(100 * cell["miss"], i, "o", color=colors[last], markersize=7,
+                       markerfacecolor=colors[last] if cell["n"] >= MIN_CELL else baselines.SURFACE)
+            right.text(100 * cell["miss"] + 0.8, i, f"n={cell['n']}", va="center", fontsize=8, color=baselines.INK_2)
+    right.axvline(100 * overall["miss"], color=baselines.INK_2, linewidth=1.3, linestyle=(0, (5, 3)))
+    right.set_yticks(range(len(TAGS)), TAGS)
+    right.invert_yaxis()
+    right.set_xlabel("confident misses, % of positions", color=baselines.INK_2, fontsize=9)
+    right.set_title(f"By threat pattern, generation {last}", color=baselines.INK, fontsize=10, loc="left")
+    handles = [Line2D([], [], color=c, linewidth=2, marker="o", markersize=4, label=f"generation {g}") for g, c in colors.items()]
+    handles.append(Line2D([], [], color=baselines.INK_2, linewidth=1.3, linestyle=(0, (5, 3)), label="perfect calibration / all positions"))
+    fig.legend(handles=handles, frameon=False, fontsize=9, labelcolor=baselines.INK, ncol=len(handles),
+               loc="lower center", bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=baselines.SURFACE)
+    plt.close(fig)
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--name", default="main")
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--generations", type=int, nargs="+", default=list(GENERATIONS))
+    ap.add_argument("--bench", default=bench.DEFAULT_PATH)
+    args = ap.parse_args(argv)
+    root = Path(args.root)
+    report = (root / "REPORT.md").read_text(encoding="utf-8")
+    for kind in KINDS:  # refuse before computing or writing anything
+        if f"<!-- study4-{kind}:begin -->" not in report or f"<!-- study4-{kind}:end -->" not in report:
+            raise ValueError(f"REPORT.md has no study4-{kind} block")
+    models = root / "models" / args.name
+    rows = bench.load_bench(args.bench)
+    by_generation, calibration = {}, {}
+    for generation in args.generations:
+        model = learning_curve.load_model(models, models / f"gen_{generation:03d}.pt")
+        by_generation[generation] = evaluate(model, rows)
+        calibration[generation] = bench.calibration(NetEvaluator(model), rows)["bins"]
+    last = by_generation[args.generations[-1]]
+    texts = {"bands": band_table(by_generation), "patterns": pattern_table(last), "cross": cross_table(last),
+             "speed": speed_table(last)}
+    plot(by_generation, calibration, root / "docs" / "figures" / "study4.png")
+    for kind in KINDS:
+        baselines.update_report(root / "REPORT.md", texts[kind], f"<!-- study4-{kind}:begin -->", f"<!-- study4-{kind}:end -->")
+
+
+if __name__ == "__main__":
+    main()

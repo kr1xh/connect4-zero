@@ -215,3 +215,53 @@ def test_speed_table_uses_the_size_of_a_loss_score_and_skips_empty_groups():
     losses += [record("10-19", -0.5, -1, score=-2)]
     lines = study4.speed_table(losses).splitlines()
     assert lines[2:] == ["| loss | 30+ | 2 | 2 | -0.850 | -0.300 | -0.550 |"]
+
+
+REPORT = "\n".join(f"text {kind}\n<!-- study4-{kind}:begin -->\nold\n<!-- study4-{kind}:end -->\nafter {kind}"
+                   for kind in ("bands", "patterns", "cross", "speed")) + "\n"
+
+
+@pytest.fixture
+def small_run(tmp_path, monkeypatch):
+    from experiments import learning_curve
+
+    rows = bench.load_bench()[::50]
+    monkeypatch.setattr(study4.bench, "load_bench", lambda path=None: rows)
+    monkeypatch.setattr(learning_curve, "load_model", lambda models, weights: PolicyValueNet(4, 1))
+    (tmp_path / "REPORT.md").write_text(REPORT, encoding="utf-8")
+    return tmp_path
+
+
+def test_plot_writes_a_png(tmp_path):
+    rows = bench.load_bench()[::50]
+    records = study4.evaluate(PolicyValueNet(4, 1), rows)
+    calibration = bench.calibration(study4.NetEvaluator(PolicyValueNet(4, 1)), rows)["bins"]
+    path = tmp_path / "out" / "study4.png"
+    study4.plot({25: records, 463: records}, {25: calibration, 463: calibration}, path)
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and path.stat().st_size > 5000
+
+
+def test_main_writes_the_figure_and_fills_every_block_and_nothing_else(small_run):
+    study4.main(["--root", str(small_run), "--generations", "3", "5"])
+    assert (small_run / "docs" / "figures" / "study4.png").stat().st_size > 5000
+    report = (small_run / "REPORT.md").read_text(encoding="utf-8")
+    assert "old" not in report
+    for kind in ("bands", "patterns", "cross", "speed"):
+        assert f"text {kind}\n<!-- study4-{kind}:begin -->\n| " in report
+        assert f"<!-- study4-{kind}:end -->\nafter {kind}\n" in report
+    assert "| Generation 3 |" in report and "| Generation 5 |" in report
+
+
+def test_main_refuses_a_report_with_a_missing_block(small_run):
+    broken = REPORT.replace("<!-- study4-cross:begin -->", "")
+    (small_run / "REPORT.md").write_text(broken, encoding="utf-8")
+    with pytest.raises(ValueError, match="study4-cross"):
+        study4.main(["--root", str(small_run), "--generations", "3"])
+    assert (small_run / "REPORT.md").read_text(encoding="utf-8") == broken
+    assert not (small_run / "docs").exists()
+
+
+def test_the_pattern_and_speed_tables_describe_the_last_checkpoint_only(small_run):
+    study4.main(["--root", str(small_run), "--generations", "3", "5"])
+    report = (small_run / "REPORT.md").read_text(encoding="utf-8")
+    assert report.count("| All rows |") == 1
