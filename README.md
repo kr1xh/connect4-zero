@@ -28,13 +28,13 @@ python -m c4zero.train --name main --generations 100
 
 ## Studies
 
-Each study fills its figure and tables in [REPORT.md](REPORT.md) from saved results. Most of them take hours on a 4-core laptop CPU.
+Each study writes its figure and tables into [REPORT.md](REPORT.md). Most take hours on a 4-core laptop CPU; add `--replot` to a study's command to redraw its figure and tables from the saved results.
 
 ```bash
 python -m experiments.baselines                           # section 0, under an hour
-python -m experiments.study1 --name main --minutes 320    # section 1, trains the main run
+python -m experiments.study1 --name main --minutes 320    # section 1, trains the main run and grades it
 python -m experiments.study2 --name main                  # section 2, grades three checkpoints at several search budgets
-python -m experiments.study3 --minutes 40                 # section 3, eight nets of 40 minutes each
+python -m experiments.study3 --minutes 40 --workers 4     # section 3, eight nets of 40 minutes each
 python -m experiments.study4 --name main                  # section 4, seconds, needs the main run's weights
 ```
 

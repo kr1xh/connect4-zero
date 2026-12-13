@@ -1,6 +1,6 @@
 """Study 3: nets trained from scratch with PUCT or Gumbel self-play at 2, 4, 8 and 16 simulations.
 
-    python -m experiments.study3 --minutes 30
+    python -m experiments.study3 --minutes 40 --workers 4
 
 Eight runs, one after the other, each named s3-<search>-<simulations> and given the same time budget of
 self-play and training (see experiments.study1 for the restarts and the grading of the first and last
