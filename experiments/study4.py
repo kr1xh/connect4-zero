@@ -21,7 +21,7 @@ _H1 = HEIGHT + 1
 MISS = 1.0  # an error this large is a confident miss
 MIN_CELL = 30  # fewer rows than this are shown and not tested
 GENERATIONS = (25, 232, 463)  # the checkpoints of study 2
-KINDS = ("bands", "patterns", "cross", "speed")
+KINDS = ("bands", "outcomes", "patterns", "cross", "speed")
 TAGS = ("immediate win", "must block", "mover odd threat", "mover even threat",
         "opponent odd threat", "opponent even threat", "no threat")
 
@@ -114,6 +114,18 @@ def band_table(by_generation: dict[int, list[dict]]) -> str:
     return _table(["Checkpoint", *baselines.BAND_NAMES.values(), "All"], lines)
 
 
+def outcome_table(by_generation: dict[int, list[dict]]) -> str:
+    """Per checkpoint and true outcome of the position: mean squared error / share of confident misses in %."""
+    lines = []
+    for generation, records in by_generation.items():
+        cells = []
+        for truth in (1, 0, -1):
+            cell = stats([r for r in records if r["truth"] == truth])
+            cells.append("–" if cell["n"] == 0 else f"{_mse(cell)} / {'–' if truth == 0 else _share(cell)}")  # a draw cannot be a miss
+        lines.append([f"Generation {generation}", *cells])
+    return _table(["Checkpoint", "Won", "Drawn", "Lost"], lines)
+
+
 def pattern_table(records: list[dict]) -> str:
     overall = stats(records)
     words = {"untested": f"n < {MIN_CELL}", "n/a": "–"}
@@ -196,14 +208,15 @@ def plot(by_generation: dict[int, list[dict]], calibration: dict[int, list[dict]
     last = list(by_generation)[-1]
     records = by_generation[last]
     overall = stats(records)
+    labels = []
     for i, tag in enumerate(TAGS):
         cell = stats([r for r in records if tag in r["tags"]])
+        labels.append(f"{tag} (n={cell['n']})")
         if cell["n"]:
             right.plot(100 * cell["miss"], i, "o", color=colors[last], markersize=7,
                        markerfacecolor=colors[last] if cell["n"] >= MIN_CELL else baselines.SURFACE)
-            right.text(100 * cell["miss"] + 0.8, i, f"n={cell['n']}", va="center", fontsize=8, color=baselines.INK_2)
     right.axvline(100 * overall["miss"], color=baselines.INK_2, linewidth=1.3, linestyle=(0, (5, 3)))
-    right.set_yticks(range(len(TAGS)), TAGS)
+    right.set_yticks(range(len(TAGS)), labels)
     right.invert_yaxis()
     right.set_xlabel("confident misses, % of positions", color=baselines.INK_2, fontsize=9)
     right.set_title(f"By threat pattern, generation {last}", color=baselines.INK, fontsize=10, loc="left")
@@ -237,7 +250,7 @@ def main(argv=None) -> None:
         by_generation[generation] = evaluate(model, rows)
         calibration[generation] = bench.calibration(NetEvaluator(model), rows)["bins"]
     last = by_generation[args.generations[-1]]
-    texts = {"bands": band_table(by_generation), "patterns": pattern_table(last), "cross": cross_table(last),
+    texts = {"bands": band_table(by_generation), "outcomes": outcome_table(by_generation), "patterns": pattern_table(last), "cross": cross_table(last),
              "speed": speed_table(last)}
     plot(by_generation, calibration, root / "docs" / "figures" / "study4.png")
     for kind in KINDS:

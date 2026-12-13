@@ -218,7 +218,7 @@ def test_speed_table_uses_the_size_of_a_loss_score_and_skips_empty_groups():
 
 
 REPORT = "\n".join(f"text {kind}\n<!-- study4-{kind}:begin -->\nold\n<!-- study4-{kind}:end -->\nafter {kind}"
-                   for kind in ("bands", "patterns", "cross", "speed")) + "\n"
+                   for kind in ("bands", "outcomes", "patterns", "cross", "speed")) + "\n"
 
 
 @pytest.fixture
@@ -246,7 +246,7 @@ def test_main_writes_the_figure_and_fills_every_block_and_nothing_else(small_run
     assert (small_run / "docs" / "figures" / "study4.png").stat().st_size > 5000
     report = (small_run / "REPORT.md").read_text(encoding="utf-8")
     assert "old" not in report
-    for kind in ("bands", "patterns", "cross", "speed"):
+    for kind in ("bands", "outcomes", "patterns", "cross", "speed"):
         assert f"text {kind}\n<!-- study4-{kind}:begin -->\n| " in report
         assert f"<!-- study4-{kind}:end -->\nafter {kind}\n" in report
     assert "| Generation 3 |" in report and "| Generation 5 |" in report
@@ -265,3 +265,11 @@ def test_the_pattern_and_speed_tables_describe_the_last_checkpoint_only(small_ru
     study4.main(["--root", str(small_run), "--generations", "3", "5"])
     report = (small_run / "REPORT.md").read_text(encoding="utf-8")
     assert report.count("| All rows |") == 1
+
+
+def test_outcome_table_splits_by_the_true_outcome_and_never_calls_a_draw_a_miss():
+    records = [record("10-19", -0.5, 1), record("10-19", 1.0, 1), record("10-19", 0.5, 0), record("10-19", 0.5, -1)]
+    lines = study4.outcome_table({25: records}).splitlines()
+    assert lines[0] == "| Checkpoint | Won | Drawn | Lost |"
+    assert lines[2] == "| Generation 25 | 1.125 / 50.0 | 0.250 / – | 2.250 / 100.0 |"
+    assert study4.outcome_table({25: []}).splitlines()[2] == "| Generation 25 | – | – | – |"
