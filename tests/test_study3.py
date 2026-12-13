@@ -120,6 +120,7 @@ def write_run(root, search, sims, generations, exact=0.5, minutes_each=0.5):
     results = root / "results"
     lines = [{"generation": g, "games": 192 * (g + 1), "selfplay_seconds": 20 * minutes_each * (g + 1),
               "train_seconds": 10 * minutes_each * (g + 1),
+              "policy_loss": 1.5 - g / 10, "value_loss": 0.5 - g / 100, "game_length": 20.0 - g,
               "accuracy": {"policy": half(0.7, exact / 2), "search": half(0.8, exact + g / 1000)}}
              for g in range(generations)]
     results.mkdir(parents=True, exist_ok=True)
@@ -198,7 +199,7 @@ def test_replot_draws_both_figures_and_fills_every_table(all_saved, capsys):
     for x in ("games", "minutes"):
         assert (all_saved / "docs" / "figures" / f"study3_{x}.png").stat().st_size > 1000
     report = (all_saved / "REPORT.md").read_text(encoding="utf-8")
-    assert "old" not in report and report.count("| Gumbel | 16 |") == 3
+    assert "old" not in report and report.count("| Gumbel | 16 |") == 4
     assert "| 16 |" in report.split(study3.MARKERS["common"][0])[1]
     section = lambda kind: report.split(study3.MARKERS[kind][0])[1].split(study3.MARKERS[kind][1])[0]
     order = [line.split("|")[1:3] for line in section("policy").strip().splitlines()[2:]]
@@ -216,3 +217,11 @@ def test_training_needs_its_time_budget(capsys):
     with pytest.raises(SystemExit):
         study3.main([])
     assert "--minutes" in capsys.readouterr().err
+
+
+def test_the_health_table_gives_generations_games_game_length_and_value_loss_of_the_last_generation(saved):
+    _, data = saved
+    lines = study3.health_table(data).splitlines()
+    assert lines[0].startswith("| Trained with | Simulations | Generations | Games | Game length |")
+    assert lines[2] == "| PUCT | 2 | 6 | 1,152 | 15.0 | 0.450 |"
+    assert [line.split("|")[1:3] for line in lines[2:]] == [[" PUCT ", " 2 "], [" Gumbel ", " 2 "], [" PUCT ", " 4 "], [" Gumbel ", " 4 "]]

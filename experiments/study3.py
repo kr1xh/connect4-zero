@@ -26,7 +26,7 @@ SEARCHES = ("puct", "gumbel")
 RUNS = [(search, sims) for sims in BUDGETS for search in SEARCHES]
 LABELS = {"puct": "PUCT", "gumbel": "Gumbel"}
 MARKERS = {kind: (f"<!-- study3-{kind}:begin -->", f"<!-- study3-{kind}:end -->")
-           for kind in ("policy", "search", "own", "common")}
+           for kind in ("health", "policy", "search", "own", "common")}
 CONVERSION = 20  # positions played out in the full grade; Study 3 does not use that half, so keep it short
 
 
@@ -115,6 +115,16 @@ def final_table(data: dict, which: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def health_table(data: dict) -> str:
+    """How training went: a value loss near 0 and short games mean every self-play game is the same one."""
+    lines = ["| Trained with | Simulations | Generations | Games | Game length | Value loss |", "|---|---|---|---|---|---|"]
+    for (search, sims), run in data.items():
+        last = run["rows"][-1]
+        lines.append(f"| {LABELS[search]} | {sims} | {len(run['rows'])} | {last['games']:,} | {last['game_length']:.1f} "
+                     f"| {last['value_loss']:.3f} |")
+    return "\n".join(lines) + "\n"
+
+
 def common_table(data: dict, k: int = 5) -> str:
     """Each pair at the last generation both reached, so both have seen the same number of games."""
     lines = ["| Simulations | Generation | Games | PUCT-trained, raw policy | Gumbel-trained, raw policy "
@@ -179,7 +189,7 @@ def replot(root=".") -> None:
     data = load(root)
     for x in ("games", "minutes"):
         plot(data, x, root / "docs" / "figures" / f"study3_{x}.png")
-    tables = {"policy": final_table(data, "policy"), "search": final_table(data, "search"),
+    tables = {"health": health_table(data), "policy": final_table(data, "policy"), "search": final_table(data, "search"),
               "own": final_table(data, "own"), "common": common_table(data)}
     for kind, text in tables.items():
         baselines.update_report(root / "REPORT.md", text, *MARKERS[kind])
