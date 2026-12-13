@@ -162,3 +162,106 @@ Conversion of the final net against the solver:
 - Conversion is only for the final net, so the conversion gain cannot be compared across checkpoints.
 - The budget is simulations per move, not time. The 1,600-simulation grades took about 30 minutes a net on the laptop.
 - The net has 25k parameters and was not scaled up. The endgame result could differ for a larger net.
+
+## 3. Gumbel versus PUCT self-play at small budgets
+
+**Question.** Self-play trains the net on what the search finds. With 2 simulations PUCT only splits two visits between the top two columns of the net's own prior, so its target has little to add. Gumbel AlphaZero (Danihelka et al., ICLR 2022) is built to improve the policy even then. At 2, 4, 8 and 16 simulations per move, which search trains the better net in the same time, and how does the answer change as the budget grows?
+
+**Setup.**
+- Eight nets trained from scratch, one for each search and budget. Everything else follows the main run: 24 filters, 2 blocks, 192 games and 100 training steps per generation, a window of 5 generations, learning rate 1e-3, seed 0. The one change is 4 self-play workers where the main run used 3, which plays about 20% more games a minute and is the same for all eight nets.
+- Each net got 40 minutes of self-play and training, counted in awake time. The budget is time, so a slower search plays fewer games.
+- PUCT is the main run's search: c_puct 1.5, Dirichlet noise (alpha 1, 25%) at the root, moves sampled from the visit counts for the first 10 plies and the most visited column after that, visit shares as the target. Gumbel uses noise scale 1, c_visit 50 and c_scale 0.1 (the mctx defaults), considers min(simulations, legal moves, 16) columns at the root, plays the Gumbel action without temperature or Dirichlet noise, and trains on the improved policy.
+- The last generation of each net was graded on the whole benchmark three ways: the raw policy (no search), PUCT with 50 simulations (one yardstick for all eight nets), and the search it was trained with at its own budget. Every generation was also graded on the first 100 benchmark rows per ply band with the raw policy and PUCT 50; the curves are those grades, averaged over the four bands and smoothed over 5 generations.
+- The benchmark has 500 rows at plies 4–9 and 1,000 in each other band, so a difference between two nets has a standard error of about 3 and 2 points. I call a difference larger than grading noise only beyond two standard errors, about 6 and 4.5 points. The plan said 2 points before the runs; that is one standard error, which is too loose. This covers the sampling of benchmark rows only. The spread between seeds and between generations of one run is not measured; the curves swing by 5 to 9 points from one stretch to the next.
+- Regenerate the figures and tables with `python -m experiments.study3 --replot`.
+
+**Result.** Cells are value accuracy / exact accuracy, in %. Gumbel trains a much better net at 2 and 4 simulations, where the gaps are 10 to 40 points. At 8 it is ahead in the later plies and at 16 PUCT is ahead in the opening plies, but those gaps are about the size of the swing in the curves, so I do not call them settled.
+
+![Accuracy of the nets during training against games played, PUCT 50 search above and raw policy below, one column per budget](docs/figures/study3_games.png)
+
+![The same curves against minutes of self-play and training](docs/figures/study3_minutes.png)
+
+Training health at the last generation. A game length near 10 plies and a value loss near 0 mean the games are short and the value head fits its targets almost perfectly. The games were not saved, so I did not count how many are repeats.
+
+<!-- study3-health:begin -->
+| Trained with | Simulations | Generations | Games | Game length | Value loss |
+|---|---|---|---|---|---|
+| PUCT | 2 | 427 | 81,984 | 10.1 | 0.000 |
+| Gumbel | 2 | 349 | 67,008 | 29.2 | 0.788 |
+| PUCT | 4 | 350 | 67,200 | 12.8 | 0.014 |
+| Gumbel | 4 | 271 | 52,032 | 35.6 | 0.606 |
+| PUCT | 8 | 293 | 56,256 | 11.6 | 0.293 |
+| Gumbel | 8 | 150 | 28,800 | 28.9 | 0.752 |
+| PUCT | 16 | 127 | 24,384 | 26.1 | 0.556 |
+| Gumbel | 16 | 111 | 21,312 | 34.7 | 0.573 |
+<!-- study3-health:end -->
+
+Last generation graded with PUCT, 50 simulations, on the whole benchmark:
+
+<!-- study3-search:begin -->
+| Trained with | Simulations | Games | Minutes | 4–9 | 10–19 | 20–29 | 30+ |
+|---|---|---|---|---|---|---|---|
+| PUCT | 2 | 81,984 | 40.1 | 56.6 / 24.0 | 62.6 / 28.7 | 72.0 / 45.8 | 75.0 / 61.9 |
+| Gumbel | 2 | 67,008 | 40.0 | 83.4 / 63.4 | 87.7 / 68.3 | 94.1 / 84.6 | 96.8 / 93.3 |
+| PUCT | 4 | 67,200 | 40.1 | 69.4 / 38.4 | 69.5 / 37.7 | 83.3 / 63.2 | 82.3 / 68.5 |
+| Gumbel | 4 | 52,032 | 40.1 | 80.0 / 48.6 | 86.8 / 65.0 | 93.9 / 78.6 | 97.6 / 91.7 |
+| PUCT | 8 | 56,256 | 40.1 | 80.0 / 57.2 | 87.1 / 66.6 | 87.7 / 72.2 | 91.7 / 86.0 |
+| Gumbel | 8 | 28,800 | 40.0 | 83.0 / 58.6 | 89.7 / 70.3 | 93.9 / 83.7 | 96.8 / 91.6 |
+| PUCT | 16 | 24,384 | 40.2 | 84.4 / 63.2 | 89.0 / 66.2 | 92.7 / 78.5 | 96.3 / 90.6 |
+| Gumbel | 16 | 21,312 | 40.0 | 77.6 / 48.6 | 87.6 / 63.6 | 90.9 / 78.2 | 96.7 / 92.0 |
+<!-- study3-search:end -->
+
+The same nets with no search, the raw policy:
+
+<!-- study3-policy:begin -->
+| Trained with | Simulations | Games | Minutes | 4–9 | 10–19 | 20–29 | 30+ |
+|---|---|---|---|---|---|---|---|
+| PUCT | 2 | 81,984 | 40.1 | 54.6 / 20.8 | 58.2 / 21.9 | 60.1 / 30.5 | 60.4 / 42.6 |
+| Gumbel | 2 | 67,008 | 40.0 | 79.2 / 54.2 | 79.5 / 53.6 | 82.3 / 63.3 | 82.6 / 71.4 |
+| PUCT | 4 | 67,200 | 40.1 | 64.8 / 31.2 | 61.3 / 24.9 | 65.6 / 38.7 | 62.4 / 42.1 |
+| Gumbel | 4 | 52,032 | 40.1 | 74.8 / 41.6 | 75.4 / 46.0 | 78.8 / 55.5 | 80.3 / 67.1 |
+| PUCT | 8 | 56,256 | 40.1 | 71.8 / 42.6 | 75.9 / 49.8 | 69.9 / 45.9 | 68.0 / 55.0 |
+| Gumbel | 8 | 28,800 | 40.0 | 76.0 / 47.2 | 78.5 / 51.3 | 80.7 / 61.5 | 84.0 / 70.9 |
+| PUCT | 16 | 24,384 | 40.2 | 82.2 / 58.6 | 77.1 / 48.8 | 74.1 / 51.9 | 76.4 / 61.3 |
+| Gumbel | 16 | 21,312 | 40.0 | 74.4 / 43.2 | 75.9 / 43.6 | 74.3 / 50.7 | 78.1 / 63.9 |
+<!-- study3-policy:end -->
+
+Each net with the search it was trained with, at its training budget:
+
+<!-- study3-own:begin -->
+| Trained with | Simulations | Games | Minutes | 4–9 | 10–19 | 20–29 | 30+ |
+|---|---|---|---|---|---|---|---|
+| PUCT | 2 | 81,984 | 40.1 | 56.6 / 24.0 | 59.9 / 24.3 | 59.4 / 30.9 | 63.1 / 46.0 |
+| Gumbel | 2 | 67,008 | 40.0 | 79.0 / 57.2 | 80.6 / 58.1 | 85.1 / 68.7 | 82.3 / 73.5 |
+| PUCT | 4 | 67,200 | 40.1 | 68.6 / 38.8 | 66.7 / 34.6 | 69.5 / 46.3 | 71.3 / 52.6 |
+| Gumbel | 4 | 52,032 | 40.1 | 76.2 / 45.8 | 81.3 / 56.7 | 86.4 / 70.4 | 91.0 / 84.3 |
+| PUCT | 8 | 56,256 | 40.1 | 75.0 / 50.6 | 81.6 / 58.2 | 80.9 / 60.2 | 83.5 / 75.1 |
+| Gumbel | 8 | 28,800 | 40.0 | 77.0 / 50.0 | 84.4 / 63.8 | 89.1 / 75.3 | 93.1 / 86.7 |
+| PUCT | 16 | 24,384 | 40.2 | 84.0 / 62.0 | 86.1 / 61.3 | 88.1 / 69.4 | 93.0 / 84.9 |
+| Gumbel | 16 | 21,312 | 40.0 | 77.8 / 48.2 | 82.9 / 58.4 | 89.3 / 74.6 | 92.4 / 87.5 |
+<!-- study3-own:end -->
+
+Each pair at the last generation both reached, so both had seen the same number of games. These are the curve values (exact accuracy, mean of the four bands, smoothed over 5 generations), not the whole-benchmark grade:
+
+<!-- study3-common:begin -->
+| Simulations | Generation | Games | PUCT-trained, raw policy | Gumbel-trained, raw policy | PUCT-trained, PUCT 50 | Gumbel-trained, PUCT 50 |
+|---|---|---|---|---|---|---|
+| 2 | 348 | 67,008 | 25.9 | 61.8 | 38.4 | 76.7 |
+| 4 | 270 | 52,032 | 31.3 | 55.6 | 50.4 | 71.9 |
+| 8 | 149 | 28,800 | 49.4 | 56.7 | 73.5 | 74.3 |
+| 16 | 110 | 21,312 | 59.6 | 54.0 | 76.0 | 71.2 |
+<!-- study3-common:end -->
+
+- At 2 and 4 simulations the Gumbel net is better in every cell of the PUCT 50 and raw-policy tables, by at least 10 points on both measures. At plies 30+ with PUCT 50 it scores 93.3% against 61.9% (2 simulations) and 91.7% against 68.5% (4); with the raw policy 71.4% against 42.6% and 67.1% against 42.1%.
+- PUCT collapsed at 2 and 4 simulations. Its games shrank to 10.1 and 12.8 plies and the value loss reached 0.000 and 0.014, so the net predicted its own games almost perfectly and the targets said little new. At 2 simulations the PUCT 50 curve falls from 59.8% at generation 0 to 33.8% at the end, so training made the net worse. One possible reason is that visit shares over two or four visits stay close to the net's own prior, so the target cannot move the net away from what it already believes. This study does not test that.
+- At 8 simulations there is no difference beyond grading noise at plies 4–9 and 10–19 with PUCT 50. Gumbel is ahead at plies 20–29 (83.7% against 72.2%) and 30+ (91.6% against 86.0%), and on the raw policy at those two bands (61.5% against 45.9% and 70.9% against 55.0%), by more than grading noise but within the swing of the curves. PUCT at 8 simulations was starting to shrink its games (11.6 plies, value loss 0.293).
+- At 16 simulations PUCT catches up and is ahead in the opening plies: at plies 4–9, 63.2% against 48.6% with PUCT 50 and 58.6% against 43.2% with the raw policy. At 10–19 the raw policy gap is 5.2 points in its favour, just past the grading line; everything else is level. The final grade is one snapshot of a curve that moves by several points, so this is a hint, not a verdict. Neither run collapsed (game length 26.1 and 34.7, value loss 0.56 and 0.57). The Gumbel curve peaks near 10,000 games and drifts down afterwards; why is not known.
+- With the search each net was trained with, Gumbel is ahead at plies 30+ at every budget (73.5% against 46.0%, 84.3% against 52.6%, 86.7% against 75.1%, 87.5% against 84.9%), but the last gap is within noise. At plies 4–9 and 16 simulations PUCT is ahead (62.0% against 48.2%).
+- Equal games give the same picture as equal time. Gumbel played 0.82, 0.77, 0.51 and 0.87 times as many games as PUCT at 2, 4, 8 and 16 simulations, but its games were 2.9, 2.8 and 2.5 times longer at 2, 4 and 8 simulations and 1.3 times longer at 16, so it saw 1.88, 1.76, 1.16 and 0.97 times as many positions.
+
+**Limits.**
+- One seed per configuration, and one last-generation snapshot per net. The 2 and 4 simulation gaps (10 to 40 points) are far larger than the swing in the curves. The 8 and 16 simulation gaps are not, and with one seed I cannot say whether they would repeat. The PUCT shrinking of games at 2, 4 and 8 simulations points to the search and not the seed, but no run was repeated.
+- 40 minutes and a 25k-parameter net. Neither search was tuned for low budgets: PUCT keeps the main run's constants, and Gumbel keeps the mctx constants. A c_scale of 1.0, the paper's setting for Go and chess, was not tried and could change the Gumbel result at 16 simulations.
+- PUCT with 50 simulations is the common yardstick and could favour nets trained with PUCT. Gumbel still wins at 2, 4 and 8 simulations, and the raw-policy and own-search tables do not depend on it.
+- The curves use 400 benchmark rows per generation and are noisy; the tables use the whole benchmark.
+- `s3-gumbel-2` was stopped once by a laptop restart (at generation 298 of 349) and resumed from its checkpoint; the awake clock kept the 40 minutes honest. Earlier starts were discarded and kept aside: `s3-puct-2` three times (slowed by other work on the laptop, ended by an 11-hour sleep inside a generation, and 3 workers instead of 4) and `s3-gumbel-2` once (3 workers).
