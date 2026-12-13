@@ -10,6 +10,7 @@ bottom and odd means 1, 3 and 5. Writes docs/figures/study4.png and fills the st
 import numpy as np
 
 from c4zero import bench
+from experiments import baselines
 from c4zero.game import HEIGHT, WIDTH, Position, _aligned
 from c4zero.net import NetEvaluator
 
@@ -58,7 +59,7 @@ def make_record(row: bench.Row, value: float) -> dict:
     truth = bench._outcome(bench._best(row))
     error = abs(value - truth)
     return {"band": bench.band_of(row.ply), "tags": tags(row), "value": float(value), "truth": truth,
-            "error": float(error), "miss": bool(error >= MISS)}
+            "error": float(error), "miss": bool(error >= MISS), "score": bench._best(row)}
 
 
 def evaluate(model, rows: list[bench.Row]) -> list[dict]:
@@ -83,3 +84,66 @@ def verdict(cell: dict, overall: dict) -> str:
     gap = cell["miss"] - p
     limit = 2 * (p * (1 - p) / cell["n"]) ** 0.5
     return "higher" if gap > limit else "lower" if gap < -limit else ""
+
+
+def _mse(s: dict) -> str:
+    return "–" if s["mse"] is None else f"{s['mse']:.3f}"
+
+
+def _share(s: dict) -> str:
+    return "–" if s["miss"] is None else f"{100 * s['miss']:.1f}"
+
+
+def _table(header: list[str], lines: list[list[str]]) -> str:
+    rows = [header, ["---"] * len(header), *lines]
+    return "\n".join("| " + " | ".join(row) + " |" for row in rows) + "\n"
+
+
+def band_table(by_generation: dict[int, list[dict]]) -> str:
+    """Per checkpoint and ply band: mean squared error / share of confident misses in %."""
+    bands = list(baselines.BAND_NAMES)
+    lines = []
+    for generation, records in by_generation.items():
+        cells = [stats([r for r in records if r["band"] == b]) for b in bands] + [stats(records)]
+        lines.append([f"Generation {generation}", *("–" if c["n"] == 0 else f"{_mse(c)} / {_share(c)}" for c in cells)])
+    return _table(["Checkpoint", *baselines.BAND_NAMES.values(), "All"], lines)
+
+
+def pattern_table(records: list[dict]) -> str:
+    overall = stats(records)
+    words = {"untested": f"n < {MIN_CELL}", "n/a": "–"}
+    lines = [["All rows", str(overall["n"]), _mse(overall), _share(overall), "–"]]
+    for tag in TAGS:
+        cell = stats([r for r in records if tag in r["tags"]])
+        said = verdict(cell, overall)
+        lines.append([tag, str(cell["n"]), _mse(cell), _share(cell), words.get(said, said)])
+    return _table(["Pattern", "Rows", "MSE", "Confident misses %", "Against all"], lines)
+
+
+def cross_table(records: list[dict]) -> str:
+    """Share of confident misses in %, with the number of rows, per pattern and ply band."""
+    lines = []
+    for tag in TAGS:
+        cells = []
+        for band in baselines.BAND_NAMES:
+            cell = stats([r for r in records if tag in r["tags"] and r["band"] == band])
+            cells.append(f"{_share(cell) if cell['n'] >= MIN_CELL else '–'} ({cell['n']})")
+        lines.append([tag, *cells])
+    return _table(["Pattern", *baselines.BAND_NAMES.values()], lines)
+
+
+def speed_table(records: list[dict]) -> str:
+    """Mean value of fast and slow wins (and losses) in one band: fast is above the median |score|, slow below."""
+    lines = []
+    for name, truth in (("win", 1), ("loss", -1)):
+        for band, label in baselines.BAND_NAMES.items():
+            chosen = [r for r in records if r["truth"] == truth and r["band"] == band]
+            if not chosen:
+                continue
+            median = float(np.median([abs(r["score"]) for r in chosen]))
+            fast = [r["value"] for r in chosen if abs(r["score"]) > median]
+            slow = [r["value"] for r in chosen if abs(r["score"]) < median]
+            if fast and slow:
+                lines.append([name, label, str(len(fast)), str(len(slow)), f"{np.mean(fast):.3f}", f"{np.mean(slow):.3f}",
+                              f"{np.mean(fast) - np.mean(slow):.3f}"])
+    return _table(["Outcome", "Band", "Fast n", "Slow n", "Mean value, fast", "Mean value, slow", "Difference"], lines)

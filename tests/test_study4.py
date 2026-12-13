@@ -108,9 +108,9 @@ def test_every_tag_occurs_somewhere_in_the_benchmark(name):
     assert any(name in study4.tags(row) for row in rows)
 
 
-def record(band="10-19", value=0.0, truth=0, tags=("no threat",)):
+def record(band="10-19", value=0.0, truth=0, tags=("no threat",), score=0):
     return {"band": band, "tags": list(tags), "value": value, "truth": truth, "error": abs(value - truth),
-            "miss": abs(value - truth) >= 1.0}
+            "miss": abs(value - truth) >= 1.0, "score": score}
 
 
 def test_stats_gives_the_mean_squared_error_and_the_miss_share():
@@ -167,3 +167,51 @@ def test_evaluate_gives_one_record_per_row_with_the_solver_outcome():
         assert -1 <= rec["value"] <= 1
         assert rec["error"] == pytest.approx(abs(rec["value"] - rec["truth"]))
         assert rec["miss"] == (rec["error"] >= 1.0)
+
+
+def test_band_table_has_one_row_per_checkpoint_and_dashes_for_empty_bands():
+    lines = study4.band_table({25: [record("4-9", 0.5, 1), record("4-9", -0.5, 1)], 463: [record("30+", 1.0, 1)]}).splitlines()
+    assert lines[0] == "| Checkpoint | 4–9 | 10–19 | 20–29 | 30+ | All |"
+    assert lines[2] == "| Generation 25 | 1.250 / 50.0 | – | – | – | 1.250 / 50.0 |"
+    assert lines[3] == "| Generation 463 | – | – | – | 0.000 / 0.0 | 0.000 / 0.0 |"
+
+
+def pattern_records():
+    misses = [record("10-19", -0.5, 1, ("must block",)) for _ in range(15)]
+    fine = [record("10-19", 1.0, 1, ("must block",)) for _ in range(15)]
+    quiet_miss = [record("10-19", -0.5, 1) for _ in range(4)] + [record("4-9", -0.5, 1)]
+    quiet = [record("10-19", 1.0, 1) for _ in range(36)] + [record("4-9", 1.0, 1) for _ in range(4)]
+    return misses + fine + quiet_miss + quiet
+
+
+def test_pattern_table_gives_rows_mse_miss_share_and_the_verdict():
+    lines = study4.pattern_table(pattern_records()).splitlines()
+    assert lines[0] == "| Pattern | Rows | MSE | Confident misses % | Against all |"
+    by_name = {line.split(" | ")[0].lstrip("| "): line for line in lines[2:]}
+    assert by_name["All rows"] == "| All rows | 75 | 0.600 | 26.7 | – |"
+    assert by_name["must block"] == "| must block | 30 | 1.125 | 50.0 | higher |"
+    assert by_name["no threat"] == "| no threat | 45 | 0.250 | 11.1 | lower |"
+    assert by_name["immediate win"] == "| immediate win | 0 | – | – | n < 30 |"
+    assert [line.split(" | ")[0].lstrip("| ") for line in lines[2:]] == ["All rows", *study4.TAGS]
+
+
+def test_cross_table_shows_the_rate_and_the_row_count_per_band():
+    lines = study4.cross_table(pattern_records()).splitlines()
+    assert lines[0] == "| Pattern | 4–9 | 10–19 | 20–29 | 30+ |"
+    by_name = {line.split(" | ")[0].lstrip("| "): line for line in lines[2:]}
+    assert by_name["must block"] == "| must block | – (0) | 50.0 (30) | – (0) | – (0) |"
+    assert by_name["no threat"] == "| no threat | – (5) | 10.0 (40) | – (0) | – (0) |"
+
+
+def test_speed_table_splits_each_outcome_and_band_at_the_median_speed():
+    wins = [record("20-29", v, 1, score=s) for v, s in [(0.9, 4), (0.9, 5), (0.5, 1), (0.7, 2), (0.0, 3)]]
+    lines = study4.speed_table(wins).splitlines()
+    assert lines[0] == "| Outcome | Band | Fast n | Slow n | Mean value, fast | Mean value, slow | Difference |"
+    assert lines[2:] == ["| win | 20–29 | 2 | 2 | 0.900 | 0.600 | 0.300 |"]
+
+
+def test_speed_table_uses_the_size_of_a_loss_score_and_skips_empty_groups():
+    losses = [record("30+", v, -1, score=s) for v, s in [(-0.9, -5), (-0.8, -4), (-0.2, -1), (-0.4, -2), (0.0, -3)]]
+    losses += [record("10-19", -0.5, -1, score=-2)]
+    lines = study4.speed_table(losses).splitlines()
+    assert lines[2:] == ["| loss | 30+ | 2 | 2 | -0.850 | -0.300 | -0.550 |"]
