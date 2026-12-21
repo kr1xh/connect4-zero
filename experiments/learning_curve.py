@@ -48,7 +48,7 @@ def policy_agent(evaluator: Evaluator) -> bench.Agent:
 def load_model(models: Path, weights: Path) -> PolicyValueNet:
     config = train.load_checkpoint(models / "checkpoint.pt")["config"]  # the weights alone do not say their shape
     model = PolicyValueNet(config["filters"], config["blocks"])
-    model.load_state_dict(torch.load(weights))
+    model.load_state_dict(torch.load(weights, weights_only=True))
     return model
 
 
