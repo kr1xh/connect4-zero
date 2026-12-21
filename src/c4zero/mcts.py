@@ -74,6 +74,8 @@ def run_mcts(roots: list[Position], evaluator: Evaluator, n_sims: int, c_puct: f
              dirichlet_alpha: float | None = None, noise_frac: float = 0.25,
              rng: np.random.Generator | None = None) -> np.ndarray:
     """Visit counts per root, shape (len(roots), 7)."""
+    if n_sims < 1:
+        raise ValueError("run_mcts needs at least one simulation")
     if any(r.is_terminal() for r in roots):
         raise ValueError("run_mcts needs roots that are not finished")
     rng = rng if rng is not None else np.random.default_rng()
