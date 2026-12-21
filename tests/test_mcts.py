@@ -153,3 +153,8 @@ def test_rollout_evaluator_is_seeded():
     _, a = mcts.RolloutEvaluator(seed=5)(positions * 10)
     _, b = mcts.RolloutEvaluator(seed=5)(positions * 10)
     assert (a == b).all() and set(a) <= {-1.0, 0.0, 1.0} and len(set(a)) > 1
+
+
+def test_zero_simulations_are_refused():
+    with pytest.raises(ValueError, match="at least one simulation"):
+        mcts.run_mcts([Position()], mcts.uniform_evaluator, 0)

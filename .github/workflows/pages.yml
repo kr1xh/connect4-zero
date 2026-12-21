@@ -14,6 +14,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Run the page's own tests before anything is published
+        run: node --test web/tests/*.test.mjs
       - name: Assemble the site, the page and its weights without the tests
         run: |
           cp -r web _site
