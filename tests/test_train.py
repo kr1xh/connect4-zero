@@ -393,3 +393,36 @@ def test_a_checkpoint_with_arrays_and_a_generator_state_loads_back_unchanged(tmp
     for got, want in zip(back["buffer"][0], state["buffer"][0]):
         assert np.array_equal(got, want) and got.dtype == want.dtype
     assert all(torch.equal(back["model"][k], v) for k, v in state["model"].items())
+
+
+def test_a_non_finite_loss_stops_the_run_before_the_generation_is_saved(tmp_path, config, monkeypatch):
+    train.run("t", 1, config, root=tmp_path)
+    monkeypatch.setattr(train, "train_step", lambda *a, **k: np.array([float("nan"), 0.5]))
+    with pytest.raises(FloatingPointError, match="generation 1"):
+        train.run("t", 2, config, root=tmp_path)
+    assert [m["generation"] for m in metrics(tmp_path)] == [0]
+    assert checkpoint(tmp_path)["counters"]["generation"] == 1
+
+
+def test_a_garbled_line_inside_the_metrics_file_is_refused_not_dropped(tmp_path, config):
+    train.run("t", 2, config, root=tmp_path)
+    path = tmp_path / "results" / "t.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text(lines[0][:-5] + "\n" + lines[1] + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="line 1"):
+        train.run("t", 3, config, root=tmp_path)
+
+
+def test_resuming_with_other_run_options_warns_and_names_them(tmp_path, config, capsys):
+    train.run("t", 1, config, root=tmp_path)
+    capsys.readouterr()
+    train.run("t", 2, replace(config, sims=config.sims + 2, window=config.window + 1), root=tmp_path)
+    err = capsys.readouterr().err
+    assert "sims" in err and "window" in err and "lr" not in err
+
+
+def test_resuming_with_only_the_optimizer_or_the_budget_changed_is_quiet(tmp_path, config, capsys):
+    train.run("t", 1, config, root=tmp_path)
+    capsys.readouterr()
+    train.run("t", 2, replace(config, lr=config.lr / 2, weight_decay=0.0, minutes=500.0), root=tmp_path)
+    assert capsys.readouterr().err == ""

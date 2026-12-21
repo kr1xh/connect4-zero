@@ -146,17 +146,31 @@ def load_checkpoint(path: Path) -> dict:
         return torch.load(path, weights_only=True)
 
 
+# options a rerun may change without changing what the saved generations mean
+FREE_ON_RESUME = ("lr", "weight_decay", "minutes")
+
+
+def _warn_if_options_changed(saved: dict, config: Config) -> None:
+    now = asdict(config)
+    changed = [f"{k} {saved[k]} -> {now[k]}" for k in now if k in saved and k not in FREE_ON_RESUME and saved[k] != now[k]]
+    if changed:
+        print("warning: resuming with other options than the checkpoint was made with: " + ", ".join(changed),
+              file=sys.stderr, flush=True)
+
+
 def _drop_unfinished(metrics: Path, generations: int) -> None:
     """Keep the lines of generations the checkpoint holds; a kill can leave a later or a half-written one."""
     if not metrics.exists():
         return
     kept = []
-    for line in metrics.read_text(encoding="utf-8").splitlines():
+    lines = metrics.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines, 1):
         try:
             if json.loads(line)["generation"] < generations:
                 kept.append(line + "\n")
         except json.JSONDecodeError:
-            pass
+            if number < len(lines):  # only the last line can be half written; anything earlier is damage
+                raise ValueError(f"{metrics} line {number} is not valid JSON; fix or remove it before resuming") from None
     _replace(metrics, lambda temporary: temporary.write_text("".join(kept), encoding="utf-8"))
 
 
@@ -185,6 +199,7 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
         buffer.generations.extend(saved["buffer"])
         rng.bit_generator.state = saved["rng"]
         counters = saved["counters"]
+        _warn_if_options_changed(saved.get("config", {}), config)
     _drop_unfinished(metrics, counters["generation"])
 
     with selfplay.SelfPlayPool(config.workers) as pool:
@@ -198,6 +213,8 @@ def run(name: str, generations: int, config: Config = Config(), root: str | Path
             buffer.add(data)
             losses = np.mean([train_step(model, optimizer, *buffer.sample(config.batch_size, rng))
                               for _ in range(config.steps)], axis=0)
+            if not np.all(np.isfinite(losses)):  # stop before this generation is written anywhere
+                raise FloatingPointError(f"generation {generation}: the loss is {losses.tolist()}")
             trained = clock()
             counters = {
                 "generation": generation + 1,
