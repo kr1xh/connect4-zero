@@ -14,8 +14,10 @@ def pons_lines(name: str, n: int) -> list[tuple[str, int]]:
     path = PONS / f"Test_{name}"
     if not path.exists():
         pytest.skip(f"{path} is missing; run python scripts/get_pons_sets.py --only {name}")
+    lines = path.read_text().splitlines()
+    assert len(lines) == 1000, f"{path} has {len(lines)} lines, a Pons set has 1000"
     rows = []
-    for line in path.read_text().splitlines()[:n]:
+    for line in lines[:n]:
         moves, score = line.split()
         rows.append((moves, int(score)))
     return rows
