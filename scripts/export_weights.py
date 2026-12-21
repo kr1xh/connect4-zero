@@ -78,7 +78,7 @@ def write(data, path: Path) -> None:
 def load_net(models: Path, generation: int) -> PolicyValueNet:
     config = load_checkpoint(models / "checkpoint.pt")["config"]  # the weights alone do not say their shape
     model = PolicyValueNet(config["filters"], config["blocks"])
-    model.load_state_dict(torch.load(models / f"gen_{generation:03d}.pt"))
+    model.load_state_dict(torch.load(models / f"gen_{generation:03d}.pt", weights_only=True))
     return model.eval()
 
 

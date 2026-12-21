@@ -367,3 +367,29 @@ def test_the_time_counters_and_the_budget_read_the_awake_clock(tmp_path, config,
     train.run("t", 3, replace(config, minutes=4.0), root=tmp_path)  # 240 s: 200 s after one generation, so two run
     counters = checkpoint(tmp_path)["counters"]
     assert counters["generation"] == 2 and counters["selfplay_seconds"] == 200 and counters["train_seconds"] == 200
+
+
+def test_a_checkpoint_cannot_run_code_when_it_is_loaded(tmp_path):
+    marker = tmp_path / "ran"
+
+    class Payload:
+        def __reduce__(self):
+            return Path.write_text, (marker, "the pickle ran")
+
+    path = tmp_path / "checkpoint.pt"
+    torch.save({"model": Payload()}, path)
+    with pytest.raises(Exception):
+        train.load_checkpoint(path)
+    assert not marker.exists()
+
+
+def test_a_checkpoint_with_arrays_and_a_generator_state_loads_back_unchanged(tmp_path):
+    state = {"buffer": [(np.arange(6, dtype=np.int8).reshape(2, 3), np.ones((2, 7), np.float32), np.array([1.0, -1.0], np.float32))],
+             "rng": np.random.default_rng(3).bit_generator.state, "counters": {"generation": 2, "games": 8, "selfplay_seconds": 1.5},
+             "config": {"sims": 4, "search": "puct"}, "model": net.PolicyValueNet(filters=4, blocks=1).state_dict()}
+    train.save_checkpoint(tmp_path / "checkpoint.pt", state)
+    back = train.load_checkpoint(tmp_path / "checkpoint.pt")
+    assert back["rng"] == state["rng"] and back["counters"] == state["counters"] and back["config"] == state["config"]
+    for got, want in zip(back["buffer"][0], state["buffer"][0]):
+        assert np.array_equal(got, want) and got.dtype == want.dtype
+    assert all(torch.equal(back["model"][k], v) for k, v in state["model"].items())

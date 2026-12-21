@@ -10,6 +10,7 @@ generation).
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import ctypes
 import os
@@ -132,9 +133,17 @@ def save_checkpoint(path: Path, state: dict) -> None:
     _replace(path, lambda temporary: torch.save(state, temporary))
 
 
+def _numpy_globals() -> list:
+    """The numpy parts a saved buffer and generator state unpickle through, and nothing else."""
+    core = getattr(np, "_core", None) or np.core  # numpy 2 renamed core to _core
+    kinds = [getattr(np.dtypes, name) for name in dir(np.dtypes) if name.endswith("DType")]  # newer numpy pickles dtype classes
+    return [np.ndarray, np.dtype, *kinds, core.multiarray._reconstruct, codecs.encode]
+
+
 def load_checkpoint(path: Path) -> dict:
-    # weights_only=False for the numpy arrays: only ever load checkpoints this program wrote
-    return torch.load(path, weights_only=False)
+    """Read a checkpoint without running code from the file: a pickle that names anything else is refused."""
+    with torch.serialization.safe_globals(_numpy_globals()):
+        return torch.load(path, weights_only=True)
 
 
 def _drop_unfinished(metrics: Path, generations: int) -> None:
