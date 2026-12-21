@@ -45,6 +45,9 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v7  # the browser code's parity tests run under node
+        with:
+          node-version: 22
       - name: Install (CPU-only torch)
         run: pip install -e ".[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Build the solver
