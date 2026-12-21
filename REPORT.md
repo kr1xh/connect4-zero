@@ -2,6 +2,16 @@
 
 Each section asks one question, says how it was measured, gives the result and names its limits. Tables and figures are regenerated from saved results with `python -m experiments.<study> --replot`.
 
+## Summary
+
+- [Section 0, baselines](#0-baselines-how-well-do-simple-players-play-by-the-solvers-grading). Pure-rollout MCTS with 1,000 simulations is the strongest simple player. It keeps the best outcome in 93–100% of positions from ply 10 on, keeps 88% of won positions and holds 84% of draws. The one-ply heuristic manages 57% and 63%, and random play 30% and 15%.
+- [Section 1, learning curve](#1-learning-curve-how-fast-does-self-play-training-improve-the-agent). The main run (464 generations, 89,088 games, about 6 hours) matches rollout search at equal simulations on conversion and, from ply 10 on, on value accuracy. It is ahead at plies 4–9 (+10.2 points of value accuracy) and behind on exact accuracy at plies 20–29 (−6.0) and 30+ (−5.1).
+- [Section 2, search versus network](#2-search-versus-network-how-much-does-search-add-and-does-that-shrink-as-the-net-learns). Search adds a lot to the raw policy: for the final net, 25 simulations lift wins kept from 64.5% to 81.0%. The gain shrinks as the net learns in the middle and late plies (at 1,600 simulations the value gain at plies 30+ falls from +28.2 to +14.5 points), and the endgame gap to rollout search in exact accuracy stays open at 1,600 simulations (91.5% against 96.6% at plies 30+).
+- [Section 3, Gumbel versus PUCT](#3-gumbel-versus-puct-self-play-at-small-budgets). At 2 and 4 simulations a move Gumbel trains a much better net than PUCT, by 10 to 40 points. At plies 30+, graded with the same 50-simulation PUCT search, it reaches 93.3% exact accuracy against 61.9% at 2 simulations. At 8 and 16 the gaps are within the swing of the curves.
+- [Section 4, the value head](#4-where-the-value-head-is-wrong). The final net's value head makes a confident miss on 16.6% of positions, down from 19.9% at generation 25. Lost positions are the weak spot: 27.6% of them get a value of 0 or more, against 16.6% of won positions given 0 or less.
+
+Limits that apply throughout: every run has one seed, so no gap has a measured spread between seeds. The net has 25k parameters and was never scaled up, so the endgame results could differ for a larger one. The 3,500 benchmark positions come from games of random and heuristic players, not from self-play, and the benchmark's error bars are about ±3 to ±4 points at 95%.
+
 ## 0. Baselines: how well do simple players play, by the solver's grading?
 
 **Question.** Before any learning, what do random play, a one-ply heuristic and pure-rollout tree search score on the benchmark? These numbers are the floor the trained agent has to clear.

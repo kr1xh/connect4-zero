@@ -6,7 +6,11 @@ Connect Four is solved, so there is no need to guess how strong the agent is. A 
 
 The network is PyTorch. Self-play, the tree search, the solver and the measurement are written here.
 
-**Status:** v0.4.0: the game, the solver, the benchmark, tree search, the three baselines, the network, the self-play training loop, four studies and a [page where you play the final net in your browser](https://kr1xh.github.io/connect4-zero/). [REPORT.md](REPORT.md) has the baselines (section 0), the learning curve of the main run (1), how much search adds to the raw policy (2), Gumbel against PUCT self-play at small budgets (3) and where the value head is wrong (4). The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues).
+<img src="docs/figures/overview.png" width="880" alt="Self-play with search feeds training, and each new net plays the next games. Saved nets are graded against the perfect solver, and the final weights are exported to the browser demo.">
+
+Self-play and training form a loop. The orange box is the grade against the solver, and the last two boxes put the final net in the browser.
+
+**Status:** v0.4.0: the game, the solver, the benchmark, tree search, the three baselines, the network, the self-play training loop, four studies, a [page where you play the final net in your browser](https://kr1xh.github.io/connect4-zero/) and the [papers behind the work](#papers-behind-the-work). [REPORT.md](REPORT.md) has the baselines (section 0), the learning curve of the main run (1), how much search adds to the raw policy (2), Gumbel against PUCT self-play at small budgets (3) and where the value head is wrong (4). The plan is in [docs/design.md](docs/design.md) and the work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues).
 
 ## Play it
 
@@ -54,9 +58,26 @@ python -m experiments.study4 --name main                  # section 4, seconds, 
 python -m c4zero.bench label --band 4-9 --n 1000 --workers 3
 ```
 
+## Papers behind the work
+
+These are the papers the code builds on.
+
+| Paper | What this repo takes from it | Where |
+|---|---|---|
+| Allis, [A Knowledge-based Approach of Connect-Four: The Game is Solved: White Wins](https://oeis.org/A090224/a090224.pdf), M.Sc. thesis, Vrije Universiteit Amsterdam, 1988 | Connect Four is solved and the first player wins with perfect play (James D. Allen found it independently the same year). That is why an agent can be graded against exact scores. | [docs/design.md](docs/design.md), [src/c4zero/solver/](src/c4zero/solver/) |
+| Rosin, [Multi-armed bandits with episode context](https://doi.org/10.1007/s10472-011-9258-6), Annals of Mathematics and Artificial Intelligence, 2011 | PUCT, the bandit rule that the search's move selection is a variant of. | [src/c4zero/mcts.py](src/c4zero/mcts.py) |
+| Silver et al., [Mastering the game of Go without human knowledge](https://doi.org/10.1038/nature24270), Nature, 2017 | Self-play with a single net for policy and value. The search picks the move with the best value plus c_puct times the net's prior times the square root of the parent's visits over one plus the move's own. The net trains on the search's visit shares and the game result, with Dirichlet noise at the root and a temperature early in each game. | [src/c4zero/mcts.py](src/c4zero/mcts.py), [src/c4zero/selfplay.py](src/c4zero/selfplay.py), [src/c4zero/train.py](src/c4zero/train.py) |
+| Silver et al., [Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm](https://arxiv.org/abs/1712.01815), arXiv, 2017 | No gating: one net is updated continually and every new net plays the next games. | [docs/design.md](docs/design.md), [src/c4zero/train.py](src/c4zero/train.py) |
+| Danihelka et al., [Policy improvement by planning with Gumbel](https://iclr.cc/virtual/2022/poster/6418), ICLR, 2022 | Gumbel AlphaZero, a root search that still improves the policy at a few simulations a move. | [src/c4zero/gumbel.py](src/c4zero/gumbel.py), [REPORT.md](REPORT.md) section 3 |
+| He et al., [Deep Residual Learning for Image Recognition](https://arxiv.org/abs/1512.03385), CVPR, 2016 | The residual blocks of the network. | [src/c4zero/net.py](src/c4zero/net.py) |
+| Ioffe and Szegedy, [Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift](https://arxiv.org/abs/1502.03167), ICML, 2015 | Batch normalisation in the network, folded into the convolutions when the weights are exported for the browser. | [src/c4zero/net.py](src/c4zero/net.py), [scripts/export_weights.py](scripts/export_weights.py) |
+| Loshchilov and Hutter, [Decoupled Weight Decay Regularization](https://arxiv.org/abs/1711.05101), ICLR, 2019 | The AdamW optimiser. | [src/c4zero/train.py](src/c4zero/train.py) |
+
 ## Credits
 
 The solver follows the method in Pascal Pons' series [Solving Connect 4: how to build a perfect AI](http://blog.gamesolver.org/), and is tested against his published test sets. The code here is a separate implementation.
+
+The Gumbel search was checked against DeepMind's [mctx](https://github.com/google-deepmind/mctx) (Apache-2.0) and uses its default constants.
 
 ## License
 
