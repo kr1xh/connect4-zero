@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connect Four against a small neural net</title>
   <meta name="description" content="Play Connect Four against a 25,000-parameter network that taught itself by self-play, and see what it thought about each move.">
@@ -12,6 +13,8 @@
   <main>
     <h1>Play Connect Four against a small neural net</h1>
     <p class="lead">The net has 25,000 parameters and taught itself by playing 89,000 games against itself on a laptop. It runs in your browser, and after each of its moves you can see what it thought: which columns it liked at first glance, and where its search ended up. It makes mistakes, and <a href="https://github.com/kr1xh/connect4-zero/blob/main/REPORT.md">the report</a> measures them against a perfect solver.</p>
+
+    <noscript><p>This page needs JavaScript: the network runs in your browser.</p></noscript>
 
     <section class="controls" aria-label="Game settings">
       <fieldset>
