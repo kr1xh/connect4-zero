@@ -140,7 +140,7 @@ function renderThought() {
       const label = document.createElement("span");
       label.className = "value";
       label.textContent = pct(shares[c]);
-      label.style.bottom = `calc(${shares[c]} * (100% - 16px) + 3px)`;
+      label.style.bottom = `calc(${Math.max(shares[c], thought.priors[c])} * (100% - 16px) + 3px)`; // above the taller of the two bars
       plot.append(label);
     }
   });
