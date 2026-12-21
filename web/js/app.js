@@ -10,7 +10,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
 const signed = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;
 
 let session = new Session(true);
-let worker;
+let worker = null; // started when a request needs it, so a worker that died is replaced
 let pending = new Map();
 let nextId = 0;
 let token = 0; // changes with every new game, so an answer to an old game is dropped
@@ -18,30 +18,35 @@ let busy = false;
 let lastDrop = -1; // ply index of the disc that should animate in
 
 function startWorker() {
-  worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-  worker.onmessage = ({ data }) => {
+  const mine = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  worker = mine;
+  mine.onmessage = ({ data }) => {
     const request = pending.get(data.id);
     if (!request) return;
     pending.delete(data.id);
     if (data.error) request.reject(new Error(data.error)); else request.resolve(data);
   };
-  worker.onerror = (event) => {
+  mine.onerror = (event) => {
+    if (worker !== mine) return;
     for (const request of pending.values()) request.reject(new Error(event.message || "the net could not start"));
     pending.clear();
+    mine.terminate();
+    worker = null; // the next request starts a new one
   };
 }
 
 function stopWorker() {
-  worker.terminate();
+  worker?.terminate();
+  worker = null;
   for (const request of pending.values()) request.reject(new Error("cancelled"));
   pending.clear();
-  startWorker();
 }
 
 function ask(sims) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
     pending.set(id, { resolve, reject });
+    if (!worker) startWorker();
     worker.postMessage({ id, moves: session.moves.map((c) => c + 1).join(""), sims });
   });
 }
@@ -101,10 +106,10 @@ function renderBoard() {
   $("undo").disabled = busy || !session.canUndo;
 }
 
-function renderStatus(error) {
+function renderStatus(error, hint = "") {
   const status = $("status");
   const result = session.result;
-  if (error) status.textContent = `Something went wrong: ${error.message}`;
+  if (error) status.textContent = `Something went wrong: ${error.message}.${hint ? ` ${hint}` : ""}`;
   else if (result?.winner === "human") status.textContent = "You win.";
   else if (result?.winner === "net") status.textContent = "The net wins.";
   else if (result) status.textContent = "It is a draw.";
@@ -175,18 +180,22 @@ function renderFinalGauge() {
   $("gauge-text").textContent = winner === "draw" ? "The game ended in a draw." : `The game is over: ${winner === "net" ? "the net" : "you"} won.`;
 }
 
-function render(error) {
+function render(error, hint) {
   renderBoard();
-  renderStatus(error);
+  renderStatus(error, hint);
 }
 
 async function refreshGauge() {
   const mine = token;
   if (session.result) { renderFinalGauge(); return; }
+  // the answer is for the position and the side to move as they are now, so an answer that arrives after a move is dropped
+  const length = session.moves.length;
+  const sign = session.turn === "net" ? 1 : -1;
+  const current = () => mine === token && length === session.moves.length;
   try {
     const { value } = await ask(0);
-    if (mine === token) renderGauge(session.turn === "net" ? value : -value);
-  } catch (error) { if (mine === token && error.message !== "cancelled") render(error); }
+    if (current()) renderGauge(sign * value);
+  } catch (error) { if (current() && error.message !== "cancelled") render(error); }
 }
 
 async function netMove() {
@@ -207,7 +216,8 @@ async function netMove() {
   } catch (error) {
     if (mine !== token) return;
     busy = false;
-    render(error.message === "cancelled" ? undefined : error);
+    if (session.turn === "net" && session.moves.length > 0) session.retract(); // the human's move gets no reply, so play it again
+    render(error, session.turn === "net" ? "Press New game to try again." : "Your move was taken back, so you can play it again.");
   }
 }
 
@@ -241,12 +251,12 @@ function undo() {
 }
 
 buildBoard();
-startWorker();
+startWorker(); // loads the weights before the first request
 $("new").addEventListener("click", newGame);
 $("undo").addEventListener("click", undo);
 document.querySelectorAll('input[name="side"]').forEach((radio) => radio.addEventListener("change", newGame));
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches("select, input")) return;
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.target.matches("select, input")) return;
   if (/^[1-7]$/.test(event.key)) humanMove(Number(event.key) - 1);
 });
 newGame();

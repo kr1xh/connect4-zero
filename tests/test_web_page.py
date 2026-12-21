@@ -10,7 +10,7 @@ NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed, so the browser code cannot run")
 
 
-@pytest.mark.parametrize("name", ["engine", "session"])
+@pytest.mark.parametrize("name", ["engine", "session", "net", "worker"])
 def test_node_suite_passes(name):
     done = subprocess.run([NODE, "--test", str(ROOT / "web" / "tests" / f"{name}.test.mjs")],
                           capture_output=True, text=True, timeout=300)

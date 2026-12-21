@@ -110,3 +110,20 @@ test("canUndo says whether undo would take anything back", () => {
   assert.equal(s.undo(), 2);
   assert.equal(s.canUndo, false);
 });
+
+test("retract takes back the human's move when the net could not answer it", () => {
+  const s = new Session(true);
+  play(s, 3, 2, 4);
+  assert.equal(s.turn, "net");
+  s.retract();
+  assert.deepEqual(s.moves, [3, 2]);
+  assert.equal(s.turn, "human");
+  assert.equal(s.position.canPlay(4), true);
+});
+
+test("retract with no moves played changes nothing", () => {
+  const s = new Session(false);
+  s.retract();
+  assert.deepEqual(s.moves, []);
+  assert.equal(s.turn, "net");
+});

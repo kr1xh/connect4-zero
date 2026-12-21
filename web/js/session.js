@@ -35,6 +35,13 @@ export class Session {
     this.position = next;
   }
 
+  // Takes back the last move when the net could not answer it, so the human can play it again.
+  retract() {
+    if (this.moves.length === 0) return;
+    this.moves.pop();
+    this.position = this.moves.reduce((pos, col) => pos.play(col), new Position());
+  }
+
   get lastThought() {
     const indices = [...this.thoughts.keys()];
     return indices.length ? this.thoughts.get(Math.max(...indices)) : null;
