@@ -3,28 +3,53 @@ import { WIDTH, HEIGHT } from "./game.js";
 
 const CELLS = WIDTH * HEIGHT;
 
-// 'same' convolution with a k x k kernel over channels of a HEIGHT x WIDTH board; w is [out][in][k][k]
+// 'same' convolution over channels of a HEIGHT x WIDTH board; w is [out][in][k][k] with k 1 or 3. The input is
+// copied into a zero border first so the inner loops need no bounds checks.
+const PAD_W = WIDTH + 2;
+const PAD_H = HEIGHT + 2;
+
+function padded(x, channels) {
+  const xp = new Float64Array(channels * PAD_H * PAD_W + PAD_W); // the tail keeps the widest reads in range
+  for (let i = 0; i < channels; i++) {
+    for (let r = 0; r < HEIGHT; r++) {
+      for (let c = 0; c < WIDTH; c++) xp[i * PAD_H * PAD_W + (r + 1) * PAD_W + c + 1] = x[i * CELLS + r * WIDTH + c];
+    }
+  }
+  return xp;
+}
+
 function conv(x, layer) {
   const [out, inn, k] = layer.shape;
-  const pad = (k - 1) / 2;
   const y = new Float64Array(out * CELLS);
-  for (let o = 0; o < out; o++) {
-    for (let r = 0; r < HEIGHT; r++) {
-      for (let c = 0; c < WIDTH; c++) {
-        let sum = layer.b[o];
-        for (let i = 0; i < inn; i++) {
-          for (let ky = 0; ky < k; ky++) {
-            const rr = r + ky - pad;
-            if (rr < 0 || rr >= HEIGHT) continue;
-            for (let kx = 0; kx < k; kx++) {
-              const cc = c + kx - pad;
-              if (cc < 0 || cc >= WIDTH) continue;
-              sum += layer.w[((o * inn + i) * k + ky) * k + kx] * x[i * CELLS + rr * WIDTH + cc];
-            }
-          }
-        }
-        y[o * CELLS + r * WIDTH + c] = sum;
+  if (k === 1) {
+    for (let o = 0; o < out; o++) {
+      y.fill(layer.b[o], o * CELLS, (o + 1) * CELLS);
+      for (let i = 0; i < inn; i++) {
+        const w = layer.w[o * inn + i];
+        for (let p = 0; p < CELLS; p++) y[o * CELLS + p] += w * x[i * CELLS + p];
       }
+    }
+    return y;
+  }
+  // Every output row is computed 9 cells wide so each inner loop is one flat run; the two extra cells
+  // per row only read the zero border and are dropped at the end.
+  const xp = padded(x, inn);
+  const run = HEIGHT * PAD_W;
+  const wide = new Float64Array(out * run);
+  for (let o = 0; o < out; o++) {
+    wide.fill(layer.b[o], o * run, (o + 1) * run);
+    for (let i = 0; i < inn; i++) {
+      for (let ky = 0; ky < 3; ky++) {
+        for (let kx = 0; kx < 3; kx++) {
+          const w = layer.w[((o * inn + i) * 3 + ky) * 3 + kx];
+          const from = i * PAD_H * PAD_W + ky * PAD_W + kx;
+          const to = o * run;
+          for (let p = 0; p < run; p++) wide[to + p] += w * xp[from + p];
+        }
+      }
+    }
+    for (let r = 0; r < HEIGHT; r++) {
+      for (let c = 0; c < WIDTH; c++) y[o * CELLS + r * WIDTH + c] = wide[o * run + r * PAD_W + c];
     }
   }
   return y;
