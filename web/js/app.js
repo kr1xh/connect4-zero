@@ -1,6 +1,6 @@
 // The page: draws the board and what the net thought, and moves between the human, the session and the worker.
 import { Session } from "./session.js";
-import { WIDTH, HEIGHT } from "./game.js";
+import { WIDTH, HEIGHT, CELLS } from "./game.js";
 
 const $ = (id) => document.getElementById(id);
 const MIN_THINK_MS = 350; // so a quick reply is still seen as a reply
@@ -109,7 +109,11 @@ function renderStatus(error) {
   else if (result?.winner === "net") status.textContent = "The net wins.";
   else if (result) status.textContent = "It is a draw.";
   else if (busy) status.textContent = "The net is thinking…";
-  else status.textContent = session.moves.length === 0 ? "Your move." : `The net played column ${session.moves.at(-1) + 1}. Your move.`;
+  else {
+    const move = session.moves.length;
+    const played = move === 0 ? "" : `The net played column ${session.moves.at(-1) + 1}. `;
+    status.textContent = `${played}Your move (move ${move + 1} of ${CELLS}).`;
+  }
 }
 
 function renderThought() {
@@ -118,9 +122,13 @@ function renderThought() {
   $("thought-body").hidden = !thought;
   document.querySelectorAll(".plot").forEach((plot) => plot.replaceChildren());
   document.querySelectorAll(".number").forEach((n, c) => n.classList.toggle("played", Boolean(thought) && thought.move === c));
+  document.querySelectorAll(".barcol").forEach((column) => column.removeAttribute("title"));
   if (!thought) return;
   const total = thought.visits.reduce((a, b) => a + b, 0);
   const shares = thought.visits.map((v) => v / total);
+  document.querySelectorAll(".barcol").forEach((column, c) => {
+    column.title = `Column ${c + 1}: first guess ${pct(thought.priors[c])}, after searching ${pct(shares[c])} (${thought.visits[c]} of ${total} simulations)`;
+  });
   document.querySelectorAll(".plot").forEach((plot, c) => {
     for (const [kind, share] of [["context", thought.priors[c]], ["main", shares[c]]]) {
       const bar = document.createElement("div");
