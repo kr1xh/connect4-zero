@@ -52,7 +52,7 @@ if (fixture.moves) {
 
 if (fixture.finished) {
   out.finishedRefused = fixture.finished.filter((s) => {
-    try { runMcts(fromDigits(s), stub, 5); return false; } catch { return true; }
+    try { runMcts(fromDigits(s), stub, 5); return false; } catch (e) { return /not finished/.test(e.message); }
   }).length;
 }
 
