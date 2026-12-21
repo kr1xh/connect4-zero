@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Four against a small neural net</title>
+  <meta name="description" content="Play Connect Four against a 25,000-parameter network that taught itself by self-play, and see what it thought about each move.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Play Connect Four against a small neural net</h1>
+    <p class="lead">The net has 25,000 parameters and taught itself by playing 89,000 games against itself on a laptop. It runs in your browser, and after each of its moves you can see what it thought: which columns it liked at first glance, and where its search ended up. It makes mistakes, and <a href="https://github.com/kr1xh/connect4-zero/blob/main/REPORT.md">the report</a> measures them against a perfect solver.</p>
+
+    <section class="controls" aria-label="Game settings">
+      <fieldset>
+        <legend>You play</legend>
+        <label><input type="radio" name="side" value="first" checked> first</label>
+        <label><input type="radio" name="side" value="second"> second</label>
+      </fieldset>
+      <label class="strength">The net searches
+        <select id="strength">
+          <option value="25">25 simulations (quick)</option>
+          <option value="100" selected>100 simulations</option>
+          <option value="400">400 simulations (slower)</option>
+        </select>
+      </label>
+      <div class="buttons">
+        <button id="new" type="button">New game</button>
+        <button id="undo" type="button" disabled>Undo</button>
+      </div>
+    </section>
+
+    <p id="status" role="status" aria-live="polite">Loading the net…</p>
+
+    <div class="stack">
+      <div id="board" class="board" role="group" aria-label="Board. Press 1 to 7 to drop a disc in that column."></div>
+      <div id="bars" class="bars" aria-hidden="true"></div>
+    </div>
+
+    <section class="thought" aria-labelledby="thought-title">
+      <h2 id="thought-title">What the net thought about its last move</h2>
+      <p id="thought-empty" class="muted">The net has not moved yet.</p>
+      <div id="thought-body" hidden>
+        <ul class="legend">
+          <li><span class="swatch context"></span> First guess, before searching</li>
+          <li><span class="swatch main"></span> Share of its simulations that went to each column</li>
+        </ul>
+        <details>
+          <summary>Show the numbers as a table</summary>
+          <table id="table">
+            <caption class="muted" id="table-caption"></caption>
+            <thead><tr><th scope="col">Column</th><th scope="col">First guess</th><th scope="col">After searching</th><th scope="col">Simulations</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </details>
+      </div>
+
+      <h3 id="gauge-title">Who the net thinks is ahead</h3>
+      <div class="gauge-row">
+        <span class="who" id="who-you"><span class="disc-sample" id="sample-you"></span> You</span>
+        <div id="gauge" class="gauge" role="img" aria-labelledby="gauge-title gauge-text"><div class="tick"></div><div id="gauge-fill" class="fill"></div></div>
+        <span class="who" id="who-net">Net <span class="disc-sample" id="sample-net"></span></span>
+      </div>
+      <p id="gauge-text" class="muted">Even.</p>
+    </section>
+
+    <footer class="muted">
+      <p>Keys 1 to 7 drop a disc. The net is generation 463 of the main training run. It searches with PUCT, as in the report, and nothing leaves this page. <a href="https://github.com/kr1xh/connect4-zero">Code and report</a>.</p>
+    </footer>
+  </main>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
