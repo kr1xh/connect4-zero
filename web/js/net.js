@@ -68,9 +68,37 @@ function linear(x, layer) {
 
 const relu = (x) => x.map((v) => Math.max(v, 0));
 
+const PLANES = 2; // Position.toPlanes(): the stones of the side to move and of the other side
+
+function checkLayer(name, layer, shape) {
+  const same = Array.isArray(layer?.shape) && layer.shape.length === shape.length && layer.shape.every((n, i) => n === shape[i]);
+  const size = shape.reduce((a, b) => a * b, 1);
+  if (!same || layer.w?.length !== size || layer.b?.length !== shape[0]) {
+    throw new Error(`the weights for ${name} do not have the expected shape [${shape}]`);
+  }
+}
+
+// A bad export would otherwise give NaN or plausible garbage with no error.
+function checkShapes({ filters, stem, blocks, policy, value }) {
+  if (!Number.isInteger(filters) || filters < 1) throw new Error("the weights do not say how many filters the net has");
+  checkLayer("stem", stem, [filters, PLANES, 3, 3]);
+  if (!Array.isArray(blocks) || blocks.length === 0) throw new Error("the weights have no residual blocks");
+  blocks.forEach((block, i) => {
+    checkLayer(`blocks[${i}].conv1`, block?.conv1, [filters, filters, 3, 3]);
+    checkLayer(`blocks[${i}].conv2`, block?.conv2, [filters, filters, 3, 3]);
+  });
+  checkLayer("policy.conv", policy?.conv, [2, filters, 1, 1]);
+  checkLayer("policy.fc", policy?.fc, [WIDTH, 2 * CELLS]);
+  checkLayer("value.conv", value?.conv, [1, filters, 1, 1]);
+  const hidden = value?.fc1?.shape?.[0];
+  checkLayer("value.fc1", value?.fc1, [hidden, CELLS]);
+  checkLayer("value.fc2", value?.fc2, [1, hidden]);
+}
+
 export class Net {
   constructor(weights) {
     if (weights.version !== 1) throw new Error(`unknown weights version ${weights.version}`);
+    checkShapes(weights);
     this.weights = weights;
   }
 
