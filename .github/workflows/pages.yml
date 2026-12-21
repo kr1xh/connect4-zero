@@ -1,0 +1,50 @@
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Assemble the site, the page and its weights without the tests
+        run: |
+          cp -r web _site
+          rm -rf _site/tests _site/package.json _site/weights/golden.json
+      - name: Check what will be published
+        run: |
+          test -f _site/index.html
+          test -f _site/weights/main.json
+          for f in tests package.json weights/golden.json; do
+            if test -e "_site/$f"; then echo "_site/$f must not be published"; exit 1; fi
+          done
+          find _site -type f | sort
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  # only main deploys; pull requests stop after the build above
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
