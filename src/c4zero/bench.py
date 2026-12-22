@@ -10,6 +10,7 @@ import argparse
 import functools
 import itertools
 import json
+import multiprocessing
 import random
 import time
 from collections.abc import Callable, Iterator
@@ -27,6 +28,7 @@ BANDS = {"4-9": (4, 9), "10-19": (10, 19), "20-29": (20, 29), "30+": (30, 41)}
 CONVERSION_MIN_PLY = 10
 DEFAULT_PATH = "bench/positions.tsv"
 HEADER = "moves\tply\tscores\tflags"
+BATCH_TIMEOUT = 3600  # seconds one batch of positions may take, with workers, before the solver counts as stuck
 # Sampling games cycle through uniform random play and the heuristic with 30% and 10% random moves.
 EPSILONS = (1.0, 0.3, 0.1)
 
@@ -174,8 +176,10 @@ def band_of(ply: int) -> str:
 
 
 def label_band(path: str | Path, band: str, n: int, seed: int = 0, workers: int = 3,
-               scorer: Scorer | None = None) -> int:
-    """Append rows until the file holds n rows in the band. Returns the number of rows added."""
+               scorer: Scorer | None = None, batch_timeout: float = BATCH_TIMEOUT) -> int:
+    """Append rows until the file holds n rows in the band. Returns the number of rows added.
+
+    With workers, a batch that takes longer than batch_timeout seconds raises TimeoutError and stops the workers."""
     path = Path(path)
     existing = load_bench(path) if path.exists() else []
     seen = {canonical_key(Position.from_moves(r.moves)) for r in existing}
@@ -192,7 +196,14 @@ def label_band(path: str | Path, band: str, n: int, seed: int = 0, workers: int 
             batch = list(itertools.islice(candidates, batch_size))
             if not batch:
                 raise RuntimeError(f"band {band}: found only {have + added} of {n} positions")
-            rows = pool.map(job, batch) if pool else [job(m) for m in batch]
+            if pool:
+                try:
+                    rows = pool.map_async(job, batch).get(batch_timeout)
+                except multiprocessing.TimeoutError:
+                    raise TimeoutError(f"band {band}: {len(batch)} positions took over {batch_timeout:g} s, "
+                                       f"so the solver is stuck or the timeout is too short") from None
+            else:
+                rows = [job(m) for m in batch]
             for row in rows:
                 if has_decision(row.scores) and have + added < n:
                     append_rows(path, [row])
@@ -201,7 +212,7 @@ def label_band(path: str | Path, band: str, n: int, seed: int = 0, workers: int 
                 print(f"{band}: {have + added}/{n} rows, {time.perf_counter() - start:.0f} s", flush=True)
     finally:
         if pool:
-            pool.close()
+            pool.terminate()  # a batch that finished leaves nothing running; one that timed out must not be waited for
             pool.join()
     return added
 
