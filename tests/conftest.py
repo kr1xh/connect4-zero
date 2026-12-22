@@ -7,11 +7,19 @@ import pytest
 MAY_SKIP = ("playwright is not installed",)
 
 
-@pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport(item, call):
-    report = (yield).get_result()
+def forbid_skip(report) -> None:
     if os.environ.get("C4_NO_SKIPS") and report.skipped and not hasattr(report, "wasxfail"):
         reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
         if not any(allowed in reason for allowed in MAY_SKIP):
             report.outcome = "failed"
             report.longrepr = f"skipped where every check is required: {reason}"
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    forbid_skip((yield).get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    forbid_skip((yield).get_result())  # a module that skips as a whole is reported here, not when a test runs
