@@ -57,7 +57,10 @@ jobs:
         run: python -m c4zero.build_solver
       - name: Download the solver test sets the tests sample
         run: python scripts/get_pons_sets.py --only L3_R1 --only L2_R1
-      - run: python -m pytest -q
+      - name: Test (a test that skips fails the job, see tests/conftest.py)
+        run: python -m pytest -q
+        env:
+          C4_NO_SKIPS: "1"
 
   # the one required check; branch protection names it, so the jobs above can change freely
   checks:
