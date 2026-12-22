@@ -124,6 +124,16 @@ def test_evaluator_plugs_into_search():
     assert visits[0].argmax() == 0
 
 
+@pytest.mark.parametrize("poison", [float("nan"), float("inf")])
+def test_evaluator_refuses_a_non_finite_output_instead_of_searching_on_it(poison):
+    model = small_net()
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.fill_(poison)
+    with pytest.raises(FloatingPointError, match="non-finite"):
+        net.NetEvaluator(model)(random_positions(2))
+
+
 def test_rejects_a_board_of_the_wrong_size():
     with pytest.raises(ValueError, match="2, 6, 7"):
         small_net()(torch.zeros(1, 2, HEIGHT, WIDTH + 1))

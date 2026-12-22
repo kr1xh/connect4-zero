@@ -1,4 +1,5 @@
 import random
+import time
 
 import pytest
 
@@ -11,6 +12,11 @@ def fake_scores(pos: Position) -> list[int | None]:
     """Stand-in for the solver: about half the positions get identical scores for every move."""
     flat = pos.key() % 2 == 0
     return [None if not pos.can_play(c) else 0 if flat else c - 3 for c in range(7)]
+
+
+def stuck_scores(pos: Position) -> list[int | None]:
+    time.sleep(120)
+    return fake_scores(pos)
 
 
 def canonical(moves: str) -> int:
@@ -90,6 +96,22 @@ def test_tsv_roundtrip(tmp_path):
     bench.append_rows(path, rows[:1])
     bench.append_rows(path, rows[1:])
     assert bench.load_bench(path) == rows
+
+
+def test_a_stuck_solver_ends_the_labelling_with_an_error_and_no_orphaned_workers(tmp_path):
+    start = time.perf_counter()
+    with pytest.raises(TimeoutError, match="10-19"):
+        bench.label_band(tmp_path / "bench.tsv", "10-19", 5, seed=2, workers=2, scorer=stuck_scores, batch_timeout=2)
+    assert time.perf_counter() - start < 60  # the workers are stopped, not waited for
+
+
+def test_the_label_command_can_set_the_batch_timeout(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(bench, "label_band", lambda *args, **kwargs: seen.append(kwargs) or 0)
+    base = ["label", "--band", "10-19", "--n", "5", "--out", str(tmp_path / "bench.tsv")]
+    bench.main(base)
+    bench.main([*base, "--batch-timeout", "90"])
+    assert [kwargs["batch_timeout"] for kwargs in seen] == [bench.BATCH_TIMEOUT, 90]
 
 
 def test_label_band_resumes(tmp_path):

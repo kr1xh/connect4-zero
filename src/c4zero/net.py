@@ -82,4 +82,7 @@ class NetEvaluator:
                 logits, value = self.model(x)
         finally:
             self.model.train(was_training)
-        return torch.softmax(logits, dim=-1).numpy(), value.numpy()
+        priors, values = torch.softmax(logits, dim=-1).numpy(), value.numpy()
+        if not (np.isfinite(priors).all() and np.isfinite(values).all()):
+            raise FloatingPointError("the network gave a non-finite prior or value; its weights are broken")
+        return priors, values

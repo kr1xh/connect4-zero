@@ -13,13 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
         with:
           node-version: 22
       - name: Run the page's own tests before anything is published
         run: node --test web/tests/*.test.mjs
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: "3.12"
       - name: Run the page in a real browser (failure paths of app.js and worker.js)
@@ -41,7 +41,7 @@ jobs:
           leaks=$(find _site \( -name '*.test.*' -o -name 'parity.mjs' -o -name 'golden.json' -o -name 'package.json' -o -path '_site/tests' \))
           if test -n "$leaks"; then echo "must not be published:"; echo "$leaks"; exit 1; fi
           find _site -type f | sort
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5
         with:
           path: _site
 
@@ -62,4 +62,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5

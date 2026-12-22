@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -117,6 +118,47 @@ def test_results_made_with_other_settings_are_not_silently_mixed(run_dir):
     run(run_dir)
     with pytest.raises(ValueError, match="gen_000.json"):
         run(run_dir, "--sims", "5")
+
+
+def graded_file(root, generation=0):
+    return root / "results" / "t" / "eval" / f"gen_{generation:03d}.json"
+
+
+def test_a_grade_records_the_benchmark_the_weights_and_the_seed_it_used(run_dir, late):
+    run(run_dir)
+    result = json.loads(graded_file(run_dir, 1).read_text(encoding="utf-8"))
+    assert result["bench_rows"] == len(late) and result["seed"] == learning_curve.SEED
+    assert result["bench_sha256"] == hashlib.sha256((run_dir / "positions.tsv").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert result["weights_sha256"] == hashlib.sha256((run_dir / "models" / "t" / "gen_001.pt").read_bytes()).hexdigest()
+
+
+def test_grades_of_another_benchmark_are_not_silently_mixed(run_dir):
+    run(run_dir)
+    bench.append_rows(run_dir / "positions.tsv", [bench.Row("1212123", 7, [3, 1, 0, 2, 1, 0, 1], False, False)])
+    with pytest.raises(ValueError, match="gen_000.json.*bench"):
+        run(run_dir)
+
+
+def test_grades_of_other_weights_are_not_silently_mixed(run_dir):
+    run(run_dir)
+    torch.manual_seed(5)
+    torch.save(net.PolicyValueNet(filters=4, blocks=1).state_dict(), run_dir / "models" / "t" / "gen_002.pt")
+    with pytest.raises(ValueError, match="gen_002.json.*weights"):
+        run(run_dir)
+
+
+def test_grades_from_before_these_fields_existed_are_kept(run_dir, monkeypatch):
+    run(run_dir)
+    for generation in range(4):
+        path = graded_file(run_dir, generation)
+        result = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("bench_rows", "bench_sha256", "seed", "weights_sha256"):
+            del result[key]
+        path.write_text(json.dumps(result), encoding="utf-8")
+    graded = []
+    monkeypatch.setattr(learning_curve, "grade", lambda *a, **k: graded.append(1))
+    run(run_dir)
+    assert graded == []
 
 
 def test_conversion_plays_the_same_positions_as_the_baselines(run_dir, monkeypatch):

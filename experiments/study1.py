@@ -8,6 +8,7 @@ Grading of every 25th generation and the last one follows (see experiments.learn
 """
 import argparse
 import time
+import traceback
 from dataclasses import replace
 
 from c4zero import train
@@ -26,6 +27,7 @@ def run(name: str, minutes: float, every: int = 25, conversion: int = 200, attem
             break
         except Exception as error:  # an interrupt (KeyboardInterrupt) is not one, and stops the run
             print(f"attempt {attempt} of {attempts} stopped: {error!r}", flush=True)
+            traceback.print_exc()
             if attempt == attempts:
                 raise
             wait(PAUSE_SECONDS)
