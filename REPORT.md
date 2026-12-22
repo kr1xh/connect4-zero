@@ -21,7 +21,7 @@ Limits that apply throughout: every run has one seed, so no gap has a measured s
 - **Move accuracy.** Each agent picks one move in every position.
   - *Value accuracy* counts the move as right if it keeps the position's best outcome (win, draw or loss).
   - *Exact accuracy* counts it right only if it has the best score, so among winning moves it must win fastest, and among losing moves it must hold out longest.
-- **Conversion.** From 200 won and 200 drawn positions at ply 10 or later, the agent plays to the end against the perfect solver. "Wins kept" is the share it wins; "draws held" is the share it doesn't lose. The 4–9 band is left out because one solver move there is slow: about a minute at plies 4 and 5 (up to 3), 8 s at ply 6 and about a second at plies 7 to 9 (cold solver, 5 positions timed at each ply). Every agent plays the same sampled positions (seed 0).
+- **Conversion.** From 200 won and 200 drawn positions at ply 10 or later, the agent plays to the end against the perfect solver. "Wins kept" is the share it wins; "draws held" is the share it doesn't lose. The 4–9 band is left out because one solver move there is slow and uneven: 21.6 s on average over 30 positions, which is about a minute at plies 4 and 5 (the slowest took 203 s), 8 s at ply 6 and about a second at plies 7 to 9 (cold solver, 5 positions timed at each ply). Every agent plays the same sampled positions (seed 0).
 - The agents:
   - *Random*: a uniformly random legal move.
   - *One-ply heuristic*: win at once if it can, else block the opponent's immediate win, else play the most central legal column.
@@ -97,7 +97,7 @@ The trained agent therefore matches rollout search on value accuracy and convers
 **Setup.**
 - Three checkpoints of the main run, chosen before any grading: generation 25 (the first big jump, 5,000 games), generation 232 (the middle) and generation 463 (the final net, 89,000 games).
 - Each was graded on the whole benchmark with the raw policy (the legal column with the highest prior, no search) and with search at 25, 100, 400 and 1,600 simulations. The search is PUCT with the net's priors and values and no root noise. Zero simulations is the raw policy; search with no simulations would visit nothing.
-- The final net was also played out against the perfect solver at 25, 100 and 400 simulations, on the same 200 won and 200 drawn positions as before. The 1,600-simulation conversion run was left out for time: 10 games on the final net took 9.7 s each, so the 400 games would take about an hour a net.
+- The final net was also played out against the perfect solver at 25, 100 and 400 simulations, on the same 200 won and 200 drawn positions as before. The 1,600-simulation conversion run was left out for time. The 400-simulation one took about 21 minutes a net (1,667 s with the accuracy grade, 411 s of it the accuracy grade alone), and 10 timed games at 1,600 simulations took 9.7 s each, so it would take about an hour to an hour and a half a net.
 - The rule for "the gain shrank" was set before grading. The gain is the search result minus the raw-policy result, in points. It counts as changed only if the gain at generation 463 differs from the gain at generation 25 by more than 2 standard errors. The standard error treats the four accuracies as independent, which is conservative because the same positions are graded each time. Anything smaller is "no clear change".
 - Regenerate the figure and tables with `python -m experiments.study2 --name main --replot`.
 
