@@ -363,6 +363,8 @@ def main(argv: list[str] | None = None) -> None:
     lab.add_argument("--n", type=int, required=True)
     lab.add_argument("--workers", type=int, default=3)
     lab.add_argument("--seed", type=int, default=0)
+    lab.add_argument("--batch-timeout", type=float, default=BATCH_TIMEOUT,
+                     help="seconds a batch of positions may take before the solver counts as stuck (with workers)")
     lab.add_argument("--out", default=DEFAULT_PATH)
     ev = sub.add_parser("eval", help="score an agent on the benchmark")
     ev.add_argument("--agent", choices=["random", "heuristic", "rollout"], required=True)
@@ -374,7 +376,7 @@ def main(argv: list[str] | None = None) -> None:
     ev.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     if args.command == "label":
-        added = label_band(args.out, args.band, args.n, args.seed, args.workers)
+        added = label_band(args.out, args.band, args.n, args.seed, args.workers, batch_timeout=args.batch_timeout)
         print(f"{args.band}: added {added} rows to {args.out}")
         return
     result = evaluate(args.agent, args.bench, args.out, args.sims, args.limit, args.conversion, args.seed)

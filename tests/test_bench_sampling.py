@@ -105,6 +105,15 @@ def test_a_stuck_solver_ends_the_labelling_with_an_error_and_no_orphaned_workers
     assert time.perf_counter() - start < 60  # the workers are stopped, not waited for
 
 
+def test_the_label_command_can_set_the_batch_timeout(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(bench, "label_band", lambda *args, **kwargs: seen.append(kwargs) or 0)
+    base = ["label", "--band", "10-19", "--n", "5", "--out", str(tmp_path / "bench.tsv")]
+    bench.main(base)
+    bench.main([*base, "--batch-timeout", "90"])
+    assert [kwargs["batch_timeout"] for kwargs in seen] == [bench.BATCH_TIMEOUT, 90]
+
+
 def test_label_band_resumes(tmp_path):
     path = tmp_path / "bench.tsv"
     bench.label_band(path, "10-19", 5, seed=2, workers=1, scorer=fake_scores)
