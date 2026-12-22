@@ -10,7 +10,7 @@ The network is PyTorch. Self-play, the tree search, the solver and the measureme
 
 Self-play and training form a loop. The orange box is the grade against the solver, and the last two boxes put the final net in the browser.
 
-**Status:** v1.0.0. The plan in [docs/design.md](docs/design.md) is finished: the game, the solver, the benchmark, tree search, the three baselines, the network, the self-play training loop, four studies, a [page where you play the final net in your browser](https://kr1xh.github.io/connect4-zero/) and the [papers behind the work](#papers-behind-the-work). [REPORT.md](REPORT.md) has the baselines (section 0), the learning curve of the main run (1), how much search adds to the raw policy (2), Gumbel against PUCT self-play at small budgets (3) and where the value head is wrong (4). The work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues).
+**Status:** v1.0.1. The plan in [docs/design.md](docs/design.md) is finished: the game, the solver, the benchmark, tree search, the three baselines, the network, the self-play training loop, four studies, a [page where you play the final net in your browser](https://kr1xh.github.io/connect4-zero/) and the [papers behind the work](#papers-behind-the-work). [REPORT.md](REPORT.md) has the baselines (section 0), the learning curve of the main run (1), how much search adds to the raw policy (2), Gumbel against PUCT self-play at small budgets (3) and where the value head is wrong (4). The work is tracked in [issues](https://github.com/kr1xh/connect4-zero/issues).
 
 ## Play it
 
