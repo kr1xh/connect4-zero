@@ -91,6 +91,12 @@ def test_a_failed_grade_is_tried_again_after_a_pause_and_gives_up_after_the_atte
         run(monkeypatch, Recorder(failures=99), attempts=3)
 
 
+def test_every_failed_grade_prints_where_it_failed(monkeypatch, capsys):
+    run(monkeypatch, Recorder(failures=2))
+    err = capsys.readouterr().err
+    assert err.count("Traceback (most recent call last)") == 2 and err.count("OSError: busy") == 2
+
+
 def test_an_interrupt_is_not_retried(monkeypatch):
     recorder = Recorder(failures=1, error=KeyboardInterrupt())
     with pytest.raises(KeyboardInterrupt):

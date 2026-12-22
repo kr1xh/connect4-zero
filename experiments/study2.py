@@ -15,6 +15,7 @@ would play the centre-first tie-break, so 0 is not a budget.
 import argparse
 import math
 import time
+import traceback
 from pathlib import Path
 
 from experiments import baselines, learning_curve
@@ -56,6 +57,7 @@ def run(name: str, generations=CHECKPOINTS, budgets=BUDGETS, conversion_budgets=
                 break
             except Exception as error:  # an interrupt (KeyboardInterrupt) is not one, and stops the run
                 print(f"{call[call.index('--out') + 1]}: attempt {attempt} of {attempts} stopped: {error!r}", flush=True)
+                traceback.print_exc()
                 if attempt == attempts:
                     raise
                 wait(PAUSE_SECONDS)

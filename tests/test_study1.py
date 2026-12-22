@@ -59,6 +59,13 @@ def test_it_gives_up_after_the_attempts_and_grades_nothing(monkeypatch, fakes):
     assert len(recorder.calls) == 3 and fakes[0] == []
 
 
+def test_every_failed_attempt_prints_where_it_failed(monkeypatch, fakes, capsys):
+    run(Recorder(failures=2), monkeypatch, fakes)
+    err = capsys.readouterr().err
+    assert err.count("Traceback (most recent call last)") == 2 and err.count("OSError: disk full") == 2
+    assert "in __call__" in err
+
+
 def test_an_interrupt_is_not_retried(monkeypatch, fakes):
     recorder = Recorder(failures=1, error=KeyboardInterrupt())
     with pytest.raises(KeyboardInterrupt):
