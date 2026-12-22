@@ -6,7 +6,8 @@
 For every k-th generation, and the last one, this measures move accuracy on the whole benchmark,
 value calibration, and conversion against the perfect solver for the raw policy and for search,
 on the same positions the baselines played. Each result is results/<name>/eval/gen_NNN.json; a
-finished one is not graded again, so a stopped run resumes. --generations grades the named ones
+finished one is not graded again, so a stopped run resumes; it also records the benchmark, the weights
+and the seed it used, and a finished one made with others stops the run. --generations grades the named ones
 instead, and --out puts them in another folder (results/<name>/<out>) so other settings, such as
 more simulations, keep their own results.
 
@@ -18,6 +19,7 @@ Grade after training has stopped. This reads the run's checkpoint.pt, and on Win
 is open for reading cannot be swapped, which would stop the training run.
 """
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -234,18 +236,24 @@ def main(argv=None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     rows = bench.load_bench(args.bench)
     settings = {"sims": args.sims, "conversion_positions": args.conversion}
+    used = {"bench_rows": len(rows), "seed": SEED,
+            "bench_sha256": hashlib.sha256(Path(args.bench).read_bytes().replace(b"\r\n", b"\n")).hexdigest()}
 
     for generation in args.generations or sorted(weights):
         if not args.generations and generation % args.every and generation != max(weights):
             continue
         path = out / f"gen_{generation:03d}.json"
+        used_here = {**used, "weights_sha256": hashlib.sha256(weights[generation].read_bytes()).hexdigest()}
         if path.exists():
             done = json.loads(path.read_text(encoding="utf-8"))
             if {k: done[k] for k in settings} != settings:
                 raise ValueError(f"{path.name} was graded with other settings; delete {out} to regrade")
+            other = [k for k, v in used_here.items() if k in done and done[k] != v]  # older files do not have them
+            if other:
+                raise ValueError(f"{path.name} was graded with another {', '.join(other)}; delete {out} to regrade")
             continue
         start = time.perf_counter()
-        result = {"generation": generation, **settings,
+        result = {"generation": generation, **settings, **used_here,
                   **grade(load_model(models, weights[generation]), rows, args.sims, args.conversion)}
         result["seconds"] = round(time.perf_counter() - start, 1)
         # swapped in whole: a half-written file would be taken for a finished grade
